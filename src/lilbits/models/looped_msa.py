@@ -271,3 +271,201 @@ class LoopedMSALM(nn.Module):
         """K + V + index keys for T bytes (one cache for all loops)."""
         c = self.core
         return T * (2 * c.G * c.D + c.d_idx) * dtype_bytes
+
+
+class HybridLoopLM(nn.Module):
+    """One wide block looped R times, the recipe example 15 found pays off for looped depth, plus MSA.
+
+        e = embed(bytes); x = e
+        for l in 0..R-1:
+            x = x + inject(e) (l > 0; zero-init projection: the loop re-reads the input)  + loop_emb[l]
+            x = x + GDN_l(norm x)          shared weights, its own recurrent state per loop
+            loop 0 only: K, V, K_idx from x, written to the cache once per byte
+            x = x + MSA(norm x | cache)    (attn=True) sparse top-k blocks, or dense (sparse=False)
+            x = x + SwiGLU(norm x)
+        -> RMSNorm -> tied head
+
+    attn=False is the same looped GDN block without the attention sublayer. Train with a random loop count in
+    1..R per step (`rand_depth`) so the loop count can be chosen at test time."""
+
+    def __init__(
+        self,
+        d: int = 128,
+        gdn_heads: int = 4,
+        loops: int = 6,
+        attn: bool = True,
+        attn_heads: int = 4,
+        groups: int = 2,
+        d_idx: int = 32,
+        block: int = 16,
+        topk: int = 4,
+        vocab: int = 256,
+    ):
+        super().__init__()
+        self.embed = nn.Embedding(vocab, d)
+        nn.init.normal_(self.embed.weight, std=0.02)
+        lin = lambda i, o: nn.Linear(i, o, bias=False)
+        self.gdn_blk = StatefulBlock(d, gdn_heads, lin, "gdn")  # GDN + SwiGLU
+        self.attn = attn
+        if attn:
+            self.core = MSACore(d, attn_heads, groups, d_idx, block, topk)
+            del self.core.mlp  # the block's SwiGLU is gdn_blk's
+        self.inject = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.inject.weight)
+        self.loops = loops
+        self.loop_emb = nn.Parameter(torch.zeros(loops, d))
+        self.norm = nn.RMSNorm(d)
+        self.sparse = True
+
+    def _gdn(self, x, s):
+        b = self.gdn_blk
+        y, s = b.mixer(b.n1(x), initial_state=s, return_state=True)
+        return x + y, s
+
+    def _mlp(self, x):
+        b = self.gdn_blk
+        return x + b.mlp(b.n2(x))
+
+    def _attn(self, x, cache, pos, kl):
+        """MSA sublayer only (core.forward without its MLP), parallel form."""
+        c = self.core
+        k, v, k_idx = cache
+        B, Tq, d = x.shape
+        Tk = k.shape[2]
+        xn = c.n1(x)
+        causal = torch.arange(Tk, device=x.device)[None, :] <= pos[:, None]
+        q = rope(c.q_norm(c.q(xn).view(B, Tq, c.H, c.D).transpose(1, 2)), pos)
+        rep = c.H // c.G
+        kh, vh = k.repeat_interleave(rep, 1), v.repeat_interleave(rep, 1)
+        s_idx = c.index_scores(xn, k_idx, causal) if (self.sparse or kl) else None
+        if self.sparse:
+            mask_g = select_blocks(s_idx, c.block, c.topk, pos)
+            mask = mask_g.repeat_interleave(rep, 1)
+        else:
+            mask_g, mask = causal.expand(B, c.G, Tq, Tk), causal
+        att = ((q @ kh.transpose(-1, -2)) / math.sqrt(c.D)).masked_fill(~mask, float("-inf")).softmax(-1)
+        x = x + c.o((att @ vh).transpose(1, 2).reshape(B, Tq, d))
+        kl_loss = None
+        if kl:
+            p = att.detach().view(B, c.G, rep, Tq, Tk).mean(2)
+            logq = s_idx.masked_fill(~mask_g, float("-inf")).log_softmax(-1)
+            kl_loss = torch.where(p > 0, p * (p.clamp_min(1e-12).log() - logq), torch.zeros_like(p)).sum(-1).mean()
+        return x, kl_loss, mask_g.sum(-1).float().mean()
+
+    def _loop_in(self, x, e, l):
+        return (x + self.inject(e) if l else x) + self.loop_emb[min(l, self.loops - 1)]
+
+    def forward(self, tokens: torch.Tensor, loops: int | None = None, kl: bool = False):
+        R = loops or self.loops
+        e = self.embed(tokens)
+        pos = torch.arange(tokens.shape[1], device=tokens.device)
+        x, cache, kls, att = e, None, [], []
+        for l in range(R):
+            x = self._loop_in(x, e, l)
+            x, _ = self._gdn(x, None)
+            if self.attn:
+                if cache is None:
+                    cache = self.core.cache_entries(x, pos)
+                x, k, a = self._attn(x, cache, pos, kl)
+                att.append(a)
+                if k is not None:
+                    kls.append(k)
+            x = self._mlp(x)
+        logits = self.norm(x) @ self.embed.weight.t()
+        kl_out = torch.stack(kls).mean() if kls else None
+        return logits, kl_out, (torch.stack(att).mean() if att else torch.zeros(()))
+
+    def loss(self, x: torch.Tensor, kl_weight: float = 1.0, loops: int | None = None):
+        logits, kl, att = self(x[:, :-1], loops=loops, kl=self.attn and kl_weight > 0)
+        ce = F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten())
+        info = {"ce": ce.item(), "attended": att.item()}
+        if kl is None:
+            return ce, info
+        info["index_kl"] = kl.item()
+        return ce + kl_weight * kl, info
+
+    @torch.no_grad()
+    def generate(self, prompt: torch.Tensor, n_new: int, loops: int | None = None):
+        """Greedy, batch 1. Prefill: per loop, the chunked GDN over the prompt (keeping that loop's state) and the
+        parallel MSA; decode: per byte and loop, one GDN step on that loop's state, one cache write at loop 0, one
+        sparse (gathered) attention step."""
+        R = loops or self.loops
+        T0, cap = prompt.shape[1], prompt.shape[1] + n_new
+        c = self.core if self.attn else None
+        e = self.embed(prompt)
+        pos = torch.arange(T0)
+        x, states, cache = e, [], None
+        if c is not None:
+            K, V, KI = torch.zeros(1, c.G, cap, c.D), torch.zeros(1, c.G, cap, c.D), torch.zeros(1, cap, c.d_idx)
+        for l in range(R):
+            x = self._loop_in(x, e, l)
+            x, s = self._gdn(x, None)
+            states.append(s)
+            if c is not None:
+                if cache is None:
+                    k, v, ki = c.cache_entries(x, pos)
+                    K[:, :, :T0], V[:, :, :T0], KI[:, :T0] = k, v, ki
+                    cache = (K[:, :, :T0], V[:, :, :T0], KI[:, :T0])
+                x, _, _ = self._attn(x, cache, pos, False)
+            x = self._mlp(x)
+        logits = self.norm(x[:, -1:]) @ self.embed.weight.t()
+        out, attended = [], 0
+        for i in range(n_new):
+            tok = logits.argmax(-1)
+            out.append(tok)
+            if i == n_new - 1:
+                break
+            t = T0 + i
+            e = self.embed(tok)
+            x = e
+            for l in range(R):
+                x = self._loop_in(x, e, l)
+                x, states[l] = self._gdn(x, states[l])
+                if c is not None:
+                    if l == 0:
+                        k, v, ki = c.cache_entries(x, torch.tensor([t]))
+                        K[:, :, t : t + 1], V[:, :, t : t + 1], KI[:, t : t + 1] = k, v, ki
+                    x, m = self._attn_step(x, (K, V, KI), t)
+                    attended += m
+                x = self._mlp(x)
+            logits = self.norm(x) @ self.embed.weight.t()
+        info = {"attended_keys_per_loop": attended / max(1, (n_new - 1) * R)} if c is not None else {}
+        return torch.cat(out, 1), {**info, "cache_len": cap if c is not None else 0}
+
+    def _attn_step(self, x, cache, t):
+        """MSACore.step's attention without its MLP."""
+        return _attn_only_step(self.core, x, cache, t, self.sparse)
+
+    def cache_bytes(self, T: int, dtype_bytes: int = 2) -> int:
+        if not self.attn:
+            return 0
+        c = self.core
+        return T * (2 * c.G * c.D + c.d_idx) * dtype_bytes
+
+
+@torch.no_grad()
+def _attn_only_step(c: MSACore, x, cache, t: int, sparse: bool):
+    k, v, k_idx = cache
+    n = t + 1
+    xn = c.n1(x)
+    q = rope(c.q_norm(c.q(xn).view(1, 1, c.H, c.D).transpose(1, 2)), torch.tensor([t]))
+    rep = c.H // c.G
+    q = q.view(c.G, rep, c.D)
+    if sparse and n > c.block * c.topk:
+        qi = c.q_idx(xn).view(c.G, c.d_idx)
+        s = qi @ k_idx[0, :n].t() / math.sqrt(c.d_idx)
+        nb = -(-n // c.block)
+        bmax = F.pad(s, (0, nb * c.block - n), value=float("-inf")).view(c.G, nb, c.block).amax(-1)
+        bmax[:, t // c.block] = float("inf")
+        blocks = bmax.topk(c.topk, -1).indices
+        idx = (blocks[:, :, None] * c.block + torch.arange(c.block)).flatten(1)
+        valid = idx < n
+        idx = idx.clamp_max(n - 1)
+        kg = k[0].gather(1, idx[:, :, None].expand(-1, -1, c.D))
+        vg = v[0].gather(1, idx[:, :, None].expand(-1, -1, c.D))
+        att = ((q @ kg.transpose(-1, -2)) / math.sqrt(c.D)).masked_fill(~valid[:, None], float("-inf")).softmax(-1)
+        y, m = att @ vg, int(valid[0].sum())
+    else:
+        att = ((q @ k[0, :, :n].transpose(-1, -2)) / math.sqrt(c.D)).softmax(-1)
+        y, m = att @ v[0, :, :n], n
+    return x + c.o(y.reshape(1, 1, -1)), m

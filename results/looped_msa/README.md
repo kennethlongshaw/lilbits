@@ -5,10 +5,14 @@ state. If the looped core is instead an attention block that reads a K/V cache *
 Attention, arXiv 2606.13392), each loop can fetch different context blocks. Does that make looping pay off, and what
 does it cost against a plain GDN stack?
 
-Short answer: **no, at this scale.** Sparse looped attention was the worst model in the comparison. Looping dense
+Short answer (first design): **no, at this scale.** Sparse looped attention was the worst model in the comparison. Looping dense
 attention 3x gained 0.022 bpb over 1 loop but only tied a plain GDN stack with the same params, at about 1.5x its
 decode time and with a cache that grows with context. Training sparse cost about 0.05 bpb compared with dense, and the
 indexer never learned to match the main attention well (index KL ~1.1 nats at the end). One seed.
+
+Second design (below): looping one wide GDN+MSA block, example 15's recipe, works much better. Attention makes
+the loop worth 0.02-0.05 bpb over looped GDN at the same params, and dense looped GDN+attention comes within 0.013 of
+plain GDN, but plain GDN is still best on bpb and about 3x faster to decode.
 
 ## Setup
 
@@ -58,6 +62,49 @@ about 25 MiB more than GDN.
 - Decode is weight-bandwidth bound, and these timings are PyTorch eager, so they are mostly per-op overhead (a few
   ms/B, against 0.01-0.03 ms/B for example 15's models in the fused Rust engine). The ordering is meaningful, the
   absolute numbers are not. Attention isn't in the Rust engine, so no engine numbers here.
+
+## Second try: one wide looped GDN+MSA block (example 15's recipe)
+
+Example 15 found what makes looped GDN pay: loop ONE wide block with its own GDN state per loop, and train with a
+random loop count so depth is chosen at test time. The first design above looped only a small attention core after
+a 2-block prelude that held most of the params. So the second design loops the whole block:
+
+- hyb: one block = GDN (own recurrent state per loop) + MSA + SwiGLU, looped 1-6 times (random per training step),
+  the byte embedding re-injected each loop through a zero-init projection (Huginn-style; example 15 is testing the
+  same thing on GDN). K, V and index keys are written once per byte at loop 0, and every loop reads them with its
+  own queries. Same MSA settings as above (block 16, k 4, 20% dense warmup with KL).
+- hyb_dense: hyb with dense attention. rgdn: the same looped block without attention, widened to the same params.
+  plain2: plain 2-layer GDN, widened to the same params.
+- Width 128 (hyb 325K params). Each model trains on 20 bytes per its own parameter (6.5-6.8 MB, 4 x 512-byte
+  windows per step, under one epoch of the mixed corpus). Same eval and decode setup as above.
+
+| model | params | width | best held-out bpb (loops) | bpb at 1 / 2 / 3 / 4 / 6 / 8 loops | decode ms/B at 1 / 4 / 6 loops |
+|---|---|---|---|---|---|
+| plain2 | 334K | 108 | **2.250** | | **1.2-1.9** |
+| hyb_dense | 325K | 128 | 2.263 (4) | 2.420 / 2.291 / 2.267 / 2.263 / 2.276 / 2.299 | 1.3-1.5 / 4.5-5.1 / 6.5-7.5 |
+| hyb | 325K | 128 | 2.292 (4) | 2.453 / 2.320 / 2.296 / 2.292 / 2.303 / 2.322 | 1.6-1.7 / 5.6-6.1 / 8.6-9.4 |
+| rgdn | 330K | 144 | 2.316 (4) | 2.558 / 2.368 / 2.327 / 2.316 / 2.321 / 2.341 | 0.5-0.7 / 2.6-2.7 / 3.6-4.2 |
+
+- **Attention is what makes the loop worth something.** At the same params, adding MSA to the looped block gains
+  0.024 bpb (sparse) or 0.053 (dense) over looped GDN alone, and the gap is there at every loop count. Looped
+  GDN+dense attention at 4 loops comes within 0.013 of plain GDN, against 0.066 for looped GDN alone.
+- **Plain GDN still wins**, on bpb and on speed (about 3x faster than hyb_dense at 4 loops). One seed. Example 15's
+  seed noise was 0.01-0.03, so hyb_dense vs plain2 is within noise, but the decode gap is not.
+- **Sparse still costs about 0.03 bpb** compared with dense, and still decodes slower at 768 bytes of context. The
+  indexer did better this time (KL 0.66 at the end, against 1.1), and switching sparsity off at test time made the
+  sparse-trained model slightly worse (2.297 at 4 loops), so the model has adapted to its selection.
+- Depth behaves as in example 15: most of the gain by 3-4 loops, worse past the mean trained depth even with
+  input injection.
+- Memory: each loop keeps its own GDN state (16 KB per loop at d128), and hyb/hyb_dense add a 320 B/byte cache.
+
+Reproduce:
+
+    for m in hyb hyb_dense rgdn plain2; do
+      uv run python examples/17_looped_msa.py --mode train --models $m --d 128 --batch 4 --bytes-per-param 20 \
+          --ckpt runs/$m.pt
+      uv run python examples/17_looped_msa.py --mode test --ckpt runs/$m.pt
+      uv run python examples/17_looped_msa.py --mode infer --gen 256 --ckpt runs/$m.pt
+    done
 
 ## Not tested
 - Several seeds (example 15 measured 0.01-0.03 bpb seed noise, so the msa_l1 vs gdn_p gap is within noise; the
