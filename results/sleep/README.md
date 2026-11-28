@@ -105,9 +105,11 @@ FP16), and decode with 3 experts on runs about as fast as the base.
 parameter; `18_fineweb_edu.json`): same picture. Recall while awake is 100 / 100 / 83 (sleep) or 100% (the rest).
 After all sessions only SFT recalls anything, and only its last session. Sleep keeps 0%, with seeding stalling at
 a KL of 0.10 to 0.13. The base is stronger here (2.393 bpb), and sleep with the anchor drifts less: 2.419 without
-dreaming, 2.563 with it, against 3.956 for SFT.
+dreaming, 2.563 with it, against 3.956 for SFT. Cutting half the dream prompts right before the number (`--query-prompts 0.5`,
+`18_fineweb_edu_query_prompts.json`) did not help: retention was still 0%, apart from a transient 1 of 6 that was
+gone one session later.
 
-Likely next steps: more seeding steps or a higher expert rank; dream prompts that end exactly at "number is "; or
+Likely next steps: more seeding steps or a higher expert rank, or
 the paper's in-context teacher (the facts in context) in place of the fast adapter. One seed.
 
 Files: `18_anchor1.json`, `18_anchor0.json`.
