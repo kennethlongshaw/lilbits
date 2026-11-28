@@ -1,0 +1,15 @@
+{"step": 250, "train_bpb": 5.021055293836382, "eval8_bpb": 3.2566164394831336, "s_per_step": 1.2522446535679992, "stream_bytes_per_row": 385.24}
+{"step": 500, "train_bpb": 3.460411742852982, "eval8_bpb": 2.766937654433277, "s_per_step": 1.2826498465920013, "stream_bytes_per_row": 384.404}
+{"step": 750, "train_bpb": 3.1675312204592125, "eval8_bpb": 2.5783771873950063, "s_per_step": 1.3471836775440025, "stream_bytes_per_row": 385.808}
+{"step": 1000, "train_bpb": 3.0526387203068905, "eval8_bpb": 2.4781667233512295, "s_per_step": 1.3572481646800005, "stream_bytes_per_row": 379.872}
+{"step": 1250, "train_bpb": 2.944061954864607, "eval8_bpb": 2.4121627271529795, "s_per_step": 1.4676966321319997, "stream_bytes_per_row": 389.912}
+{"step": 1500, "train_bpb": 2.8614228389035232, "eval8_bpb": 2.3670734551348303, "s_per_step": 1.412593153763999, "stream_bytes_per_row": 385.944}
+{"step": 1750, "train_bpb": 2.5933533042054986, "eval8_bpb": 2.3414521032463984, "s_per_step": 1.3778557477039939, "stream_bytes_per_row": 382.312}
+{"step": 2000, "train_bpb": 2.355888885731455, "eval8_bpb": 2.306293689930514, "s_per_step": 1.3747940255599969, "stream_bytes_per_row": 381.444}
+{"step": 2250, "train_bpb": 2.2901610260813094, "eval8_bpb": 2.2647016206241664, "s_per_step": 1.223392040892002, "stream_bytes_per_row": 381.968}
+{"step": 2500, "train_bpb": 2.254845000296938, "eval8_bpb": 2.253213673996652, "s_per_step": 1.2807802262440018, "stream_bytes_per_row": 387.216}
+{"step": 2750, "train_bpb": 2.224285359037567, "eval8_bpb": 2.2179531674796498, "s_per_step": 1.2435550395519968, "stream_bytes_per_row": 383.608}
+{"step": 3000, "train_bpb": 2.1973206670015974, "eval8_bpb": 2.2011897175304127, "s_per_step": 1.1863396372720016, "stream_bytes_per_row": 389.432}
+{"step": 3250, "train_bpb": 2.1676225322438176, "eval8_bpb": 2.181045325141358, "s_per_step": 1.1849176291600014, "stream_bytes_per_row": 385.62}
+{"step": 3500, "train_bpb": 2.169385724521826, "eval8_bpb": 2.1786589583714795, "s_per_step": 1.1840650405480047, "stream_bytes_per_row": 382.632}
+{"step": 3601, "train_bpb": 2.177920796701537, "eval8_bpb": 2.1751559942408742, "s_per_step": 1.1863796209009787, "stream_bytes_per_row": 385.8514851485148}

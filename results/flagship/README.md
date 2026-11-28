@@ -88,8 +88,10 @@ All H-Nets use `align="start"`: the main network steps on a word's first byte, a
 
 - Speculative / multi-byte decoding: slower on CPU at this size (results/byte_patching.md).
 - LittleBit and looped depth: worse at matched quality (results/lean, results/looped_cache).
-- Reading the prompt 2-3 times (Just Read Twice), at inference or in training: no recall gain without a working
-  lookup, slightly worse text when trained, N times the prefill (results/multipass, example 19).
+- Reading the prompt 2-3 times (Just Read Twice): no gain with conv-free GDN blocks, which cannot learn the lookup.
+  With a width-4 short conv on q / k / v, the H-Net learns it, and 2 reads raise 1-shot recall from 89% to 98%. The
+  conv alone is worth -0.040 bpb on FineWeb-Edu. Both are proposed for BEST once the engine supports the conv
+  (results/multipass, example 19).
 - Learned (H-Net router) and entropy patches: space patches were cheaper at equal loss (results/byte_patching.md).
 
 ## Next

@@ -58,6 +58,7 @@ import flagship_edge_lm as fl
 from lilbits.corpus import CorpusBytes
 from lilbits.data import FewShotMapSource
 from lilbits.measure import Meter
+from lilbits.mixers.recurrent import ShortConv
 
 SEP = 0x1E  # ASCII record separator: marks the end of one read of the prompt; never in the corpus
 CONT = 64  # continuation bytes scored after the prompt
@@ -66,6 +67,29 @@ MAX_SHOTS = 6
 PASSES_EVAL = (1, 2, 3)
 
 PLAIN = {"arch": "plain", "d": 64, "layers": 8, "heads": 4}  # the flagship table's same-bpb plain GDN
+
+
+def build(cfg: dict) -> torch.nn.Module:
+    """fl.build, then (cfg["conv_size"] > 1) a causal short conv of that width on every GDN block's q / k / v, as in
+    the models of the JRT paper. conv_size 1 (the flagship's default) is a per-channel scale; only that one runs on the
+    Rust engine."""
+    model = fl.build(cfg)
+    c = cfg.get("conv_size", 1)
+    if c > 1:
+        for mod in model.modules():
+            if isinstance(mod, ShortConv):
+                ch = mod.conv.in_channels
+                torch.manual_seed(cfg["seed"] + ch)
+                new = ShortConv(ch, c)
+                mod.kernel, mod.conv = new.kernel, new.conv
+    return model
+
+
+def load(path: str):
+    ck = torch.load(path, weights_only=False)
+    m = build(ck["cfg"])
+    m.load_state_dict(ck["state"])
+    return m.eval(), ck
 
 
 def logits_of(model, x: torch.Tensor) -> torch.Tensor:
@@ -104,10 +128,10 @@ def cmd_train(a) -> None:
         cfg = dict(fl.BEST) if a.arch == "hnet" else {**fl.BEST, **PLAIN}
         cfg.pop("fmt")
         cfg.update(heads_outer=cfg["heads"], heads_main=cfg["heads"], seed=a.seed, passes=a.passes,
-                   fewshot_frac=a.fewshot_frac, keys=a.keys, corpus=a.corpus)  # fmt: skip
+                   fewshot_frac=a.fewshot_frac, keys=a.keys, corpus=a.corpus, conv_size=a.conv_size)  # fmt: skip
         ck = None
     torch.manual_seed(cfg["seed"])
-    model = fl.build(cfg)
+    model = build(cfg)
     n_params = fl.params(model)
     if ck is None:
         cfg["steps"] = a.steps or math.ceil(cfg["bytes_per_param"] * n_params / (cfg["batch"] * cfg["seq"]))
@@ -273,7 +297,7 @@ def cmd_eval(a) -> None:
     torch.set_num_threads(a.threads)
     rows = fewshot_rows()
     for p in a.ckpts:
-        m, ck = fl.load(p)
+        m, ck = load(p)
         held = fl.held_out(ck["cfg"].get("corpus", "mixed"))
         t = time.perf_counter()
         res: dict = {"ckpt": p, "params": fl.params(m), "passes_trained": ck["cfg"].get("passes", 1)}
@@ -325,8 +349,11 @@ def cmd_engine(a) -> None:
     prompt = np.frombuffer(CorpusBytes("test", seed=7).sample(1, 511)[0].numpy().astype(np.uint8).tobytes(),
                            np.uint8).astype(np.int32)  # fmt: skip
     for p in a.ckpts:
-        m, ck = fl.load(p)
+        m, ck = load(p)
         cfg = ck["cfg"]
+        if cfg.get("conv_size", 1) > 1:
+            print(p, "skipped: the Rust engine runs conv_size=1 GDN blocks only")
+            continue
         held = fl.held_out(cfg.get("corpus", "mixed"))
         arrays = fused.export(m, "w8a8") if cfg["arch"] == "plain" else fused_hnet.export(m, "w8a8")
         base = Path(p).with_suffix(".w8a8")
@@ -377,7 +404,8 @@ def cmd_table(a) -> None:
             era = pct(ek["fewshot"]["all"]) if ek else ""
             epf = f"{ek['prefill_ms_512B_prompt']:.2f}" if ek else ""
             print(
-                f"| {fl.describe(ck['cfg'])} | {r['passes_trained']} | {key} | {r['bpb64']:.3f} | "
+                f"| {fl.describe(ck['cfg'])}, conv {ck['cfg'].get('conv_size', 1)} | {r['passes_trained']} | {key} | "
+                f"{r['bpb64']:.3f} | "
                 f"{r[key]['cont_bpb']:.3f} | {sh} | {pct(r[key]['fewshot']['all'])} | {ecb} | {era} | {epf} |"
             )
 
@@ -393,6 +421,7 @@ def main() -> None:
     t.add_argument("--keys", type=int, default=8)
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--corpus", default="mixed", help="mixed (~10 MB) | fineweb_edu | wiki40b (~100 MB each)")
+    t.add_argument("--conv-size", type=int, default=1, help="GDN q/k/v short conv width (1 = flagship, no conv)")
     t.add_argument("--threads", type=int, default=1)
     t.add_argument("--log-every", type=int, default=250)
     t.add_argument("--steps", type=int, default=0, help="override the 20 bytes / param budget (smoke runs)")

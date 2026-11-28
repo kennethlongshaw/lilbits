@@ -7,7 +7,9 @@ size do not change (`examples/19_multipass_prompt.py`).
 
     stream (N reads)   prompt SEP prompt SEP ... prompt continuation        (SEP = 0x1E, never in the corpus)
 
-**Result: no win at this size, so the flagship config is unchanged.** None of the from-scratch models learned
+**Result (updated): with the flagship's conv-free GDN blocks, re-reading does nothing, because the model cannot do
+the lookup at all. With a width-4 short conv the H-Net learns it, and reading the prompt twice at inference raises
+1-shot recall from 89% to 98% (see the short-conv section). The rest of this paragraph covers the conv-free runs.** None of the from-scratch models learned
 example 16's few-shot lookup in 20 bytes per parameter, with or without repeated prompts. Reading the prompt
 2-3 times at inference adds only 1-2 points of recall to a model that has not learned the lookup. It does not
 help text, and it costs N times the prefill. Training with repeated prompts made recall and text slightly
@@ -109,10 +111,49 @@ lookup (no short conv), not the amount of data.
 
 Files: `fineweb_edu/`.
 
+## With a short conv (`--conv-size 4`, FineWeb-Edu)
+
+These runs use the same four models, data, budget and seed as the FineWeb-Edu runs above. The only change is a causal depthwise conv of width
+4 on every GDN block's q / k / v, which is the standard GDN layout and the one the JRT paper's models use. It adds
+5,760 params to the H-Net and 4,608 to the plain GDN. These are torch numbers only, because the Rust engine runs
+`conv_size=1` blocks only.
+
+| model | trained reads | bpb64 | continuation bpb (N = 1) | recall at 1 shot, N = 1 / 2 / 3 | recall at 4 shots, N = 1 / 2 / 3 | recall all, N = 1 / 2 / 3 | in-sequence at 4 shots |
+|---|---|---|---|---|---|---|---|
+| H-Net + conv | 1 | **2.172** | 2.134 | 89 / **98** / 98% | 98 / 99 / 99% | 85 / **88** / 88% | 99% |
+| H-Net + conv | 2 | 2.180 | 2.140 | 81 / 93 / 97% | 98 / 100 / 100% | 83 / 87 / 88% | 99% |
+| plain GDN + conv | 1 | 2.168 | 2.130 | 9 / 11 / 11% | 13 / 13 / 12% | 11 / 11 / 11% | 13% |
+| plain GDN + conv | 2 | **2.161** | 2.122 | 5 / 7 / 7% | 9 / 8 / 7% | 7 / 7 / 7% | 9% |
+| *without conv, for reference: H-Net / plain, 1 read* | 1 | 2.212 / 2.193 | 2.174 / 2.153 | | 13 / 6% | 10 / 7% | 12 / 7% |
+
+12% of the scored items have 0 shots and are unpredictable, so "recall all" tops out near 88-89%.
+
+- **The short conv is what made the lookup learnable.** The 1-read H-Net with the conv learned it around step
+  1,250-1,500, about 5 MB into training, and ends at 99% at 4 shots. Without the conv it stayed at 13%. The plain
+  GDN with the conv had not learned it after 9 MB. It is a single seed, and when a model learns the task varies
+  between seeds, as noted for example 16.
+- **With a model that does the lookup, re-reading works as the JRT paper says.** Reading the prompt twice at
+  inference took 1-shot recall from 89% to 98% (on 770 items). Overall recall went from 85% to 88%, which is the
+  ceiling. A third read adds nothing. Short prompts gain the most: a 32-byte prompt went from 81% to 86%. Text bpb
+  does not change (+0.0003). The cost is twice the prefill.
+- **Training with repeated prompts did not beat plain training with re-reading at inference.** The 2-read H-Net needs
+  3 reads to match what the 1-read model gets with 2, and its text is 0.008 bpb worse. For the plain GDN, 2-read
+  training gave 0.007 better text and worse recall. Both gaps are within seed noise.
+- **The conv is also a large text win: −0.040 bpb for the H-Net and −0.025 for the plain GDN.** That is bigger than
+  any gap in the flagship table. It costs about 3 x 4 x d MACs per byte per layer, which is tiny next to the linears,
+  plus a 3-byte history of q / k / v per layer in the state. The engine does not support it yet.
+
+**Proposed for the flagship's living config:**
+1. `conv_size 4` in every GDN block of BEST. This needs a conv step in the Rust engine (`hnet.rs` and the plain stack)
+   and the export, then a re-train and a bench to confirm the speed cost.
+2. Optional 2-read prefill for recall-heavy prompts. It needs no training change, works with the 1-read checkpoint,
+   and costs 2x the prefill.
+
+Files: `fineweb_edu_conv4/`.
+
 ## Next, if this is worth another round
 
-- GDN with a short conv (conv_size 4) on the same budget: this is the standard fix for induction in recurrent
-  models, and it is what would let a second read show the JRT effect. It costs about 4 x d MACs per byte per layer.
+- Engine support for conv_size 4, then re-train and bench the flagship with it (see above).
 - Loss on the re-read prompt with a small weight, or a 1-read / 2-read mix during training, so that the extra
   compute is not spent without signal.
 
@@ -127,3 +168,4 @@ Files: `*.mp.json` (torch eval), `*.mp_engine.json` (engine eval and prefill), `
     uv run python examples/19_multipass_prompt.py engine runs/19/*.pt runs/flagship/best_hnet_o64m96d3.pt
     uv run python examples/19_multipass_prompt.py table runs/19/*.pt
     # FineWeb-Edu rerun: add --corpus fineweb_edu to each train command (eval / engine read it from the checkpoint)
+    # short-conv runs: add --corpus fineweb_edu --conv-size 4 (torch eval only; `engine` skips them)
