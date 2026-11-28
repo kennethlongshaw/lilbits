@@ -149,6 +149,29 @@ plain:64,4 2.353 (0.010 ms/B), plain:128,1 2.471.
   thinking tokens needs a task where extra compute should help (example 12's tasks, example 06's depth curves), with
   a plain model allowed the same latency budget in decoded thinking bytes. Not run here.
 
+## 5. Letting each loop re-read the input (input injection)
+
+Sections 1-4 feed the byte embedding in once, before loop 1. After that a loop reads only the previous loop's output
+and its own GDN state (its memory of earlier bytes at that depth). Huginn and TRM re-read their input every
+iteration. `iloop:D,K,R` adds that: before each loop after the first, `h += P e` (one d x d projection, zero
+init, computed once per byte, +d^2 params and MACs). Same recipe as section 4 (random depth, 20 bytes/param, mixed
+corpus). bpb64 vs test-time loops, rloop → iloop:
+
+| model | 1 | 2 | 3 | 4 | 6 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|---|---|
+| 128,1,8 | 2.654 → 2.707 | 2.453 → 2.435 | 2.406 → 2.380 | 2.389 → 2.363 | 2.383 → **2.358** | 2.393 → 2.370 | 2.429 → 2.407 | 2.477 → 2.451 |
+| 160,1,6 | 2.550 → 2.527 | 2.342 → 2.322 | 2.304 → 2.282 | 2.295 → **2.273** | 2.302 → 2.282 | 2.324 → 2.306 | 2.389 → 2.367 | 2.467 → 2.434 |
+| 96,2,4 | 2.390 → 2.387 | 2.349 → 2.329 | 2.343 → **2.319** | 2.350 → 2.324 | 2.380 → 2.353 | 2.424 → 2.394 | 2.530 → 2.489 | 2.645 → 2.587 |
+
+- Re-reading the input improves every looped model by 0.02-0.03 bpb at its best depth, for +6-7% params and
+  < 2% MACs. Worth keeping.
+- It does **not** fix extrapolation: quality still peaks around the mean-to-max trained depth and degrades past
+  it, just a little less (d128 at 16 loops: +0.093 over its best instead of +0.094; d96 x 2: +0.27 instead of +0.30). So
+  input injection alone doesn't make extra loops open-ended thinking; TRM's deep supervision is the other half.
+- Halting with injection (halting.md's head-to-head, all costs counted): acceleration ties fixed depth again (−0.000
+  to +0.002), KL and the probe trail by 0.002-0.008. Fixed depth stays the most compute-efficient.
+- The Rust engine has no injection yet (one extra add per loop of a precomputed vector), so no CPU timings for these.
+
 ## What this means for the flagship
 - If the constraint is **decode speed or CPU per byte**, don't loop: at any quality we measured, a plain GDN stack is
   cheaper. Shared weights fix the re-streaming, but the loops' MACs stay.

@@ -8,6 +8,9 @@ core here, ~50-60 GB/s for the matvec kernel) across the loops of a byte:
     loop:D,K,R    LeanLM GDN blocks, K unique blocks applied R times per byte (K*R block applications, each with its
                   own GDN state, as example 09's per-loop state); the loops of one byte run back to back, so loop 2..R
                   reread the block that loop 1 just pulled into cache
+    iloop:D,K,R   rloop plus input injection: every loop after the first re-reads the byte's embedding through a
+                  learned d x d projection (h += P e, P zero-init, computed once per byte), as Huginn / TRM re-read
+                  their input each step. PyTorch only (the Rust engine has no injection yet)
     rloop:D,K,R   the same, trained with a random loop count in 1..R per step, so test-time depth can vary (test sweeps
                   --test-loops; infer benchmarks each)
     plain:D,L     the plain LeanLM GDN stack (L blocks), the baseline at matched quality
@@ -122,10 +125,11 @@ from lilbits.shakespeare import ShakespeareBytes
 
 
 def source(args, split: str, seed: int):
-    if getattr(args, "corpus", "shakespeare") == "mixed":
+    corpus = getattr(args, "corpus", "shakespeare")
+    if corpus != "shakespeare":
         from lilbits.corpus import CorpusBytes
 
-        return CorpusBytes(split, seed=seed)
+        return CorpusBytes(split, seed=seed, source=corpus)
     return ShakespeareBytes(split, seed=seed)
 
 
@@ -148,8 +152,9 @@ def add_args(ap):
     ap.add_argument(
         "--corpus",
         default="shakespeare",
-        choices=["shakespeare", "mixed"],
-        help="shakespeare: the 1 MB Shakespeare split; mixed: lilbits.corpus (~10 MB: Shakespeare, Gutenberg, webtext)",
+        choices=["shakespeare", "mixed", "fineweb_edu", "wiki40b"],
+        help="shakespeare: the 1 MB Shakespeare split; mixed: lilbits.corpus (~10 MB: Shakespeare, Gutenberg, "
+        "webtext); fineweb_edu / wiki40b: lilbits.corpus's ~100 MB FineWeb-Edu / Wiki40B splits",
     )
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--seq", type=int, default=128)
@@ -179,8 +184,41 @@ def set_loops(m: LeanLM, k: int, r: int) -> None:
     m.blocks = nn.ModuleList([uniq[i % k] for i in range(k * r)])
 
 
-def looped_lm(d: int, k: int, r: int, heads: int) -> LeanLM:
-    m = LeanLM(d, heads, k, lambda i, o: nn.Linear(i, o, bias=False), n_draft=0)
+class InjectLM(LeanLM):
+    """LeanLM whose loops (every K blocks) re-read the input: h += P(embedding) before each loop after the first."""
+
+    def __init__(self, d: int, heads: int, k: int, linear):
+        super().__init__(d, heads, k, linear, n_draft=0)
+        self.k = k
+        self.inject = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.inject.weight)  # starts as the plain looped model
+
+    def hidden(self, tokens, states=None, all_states=False):
+        states = states or [None] * len(self.blocks)
+        e = self.embed(tokens)
+        pe, x, new = self.inject(e), e, []
+        for i, (blk, s) in enumerate(zip(self.blocks, states, strict=True)):
+            if i and i % self.k == 0:
+                x = x + pe
+            x, s = blk(x, s, **({"all_states": True} if all_states else {}))
+            new.append(s)
+        return self.norm(x), new
+
+
+def is_random(name: str) -> bool:
+    return name.split(":")[0] in ("rloop", "iloop")
+
+
+def inj(m: LeanLM, e: torch.Tensor):
+    """The per-byte injection term (None for models without injection)."""
+    return m.inject(e) if isinstance(m, InjectLM) else None
+
+
+def looped_lm(d: int, k: int, r: int, heads: int, inject: bool = False) -> LeanLM:
+    def lin(i, o):
+        return nn.Linear(i, o, bias=False)
+
+    m = InjectLM(d, heads, k, lin) if inject else LeanLM(d, heads, k, lin, n_draft=0)
     if r > 1:  # the same K modules R times: shared weights, one GDN state per application
         m.blocks = nn.ModuleList([m.blocks[i % k] for i in range(k * r)])
     return m
@@ -192,7 +230,7 @@ def build(args, meta):
     out = {}
     for s in args.models:
         torch.manual_seed(args.seed * 1_000_003 + zlib.crc32(s.encode()))
-        out[s] = looped_lm(*parse(s), args.heads)
+        out[s] = looped_lm(*parse(s), args.heads, inject=s.startswith("iloop:"))
     return out
 
 
@@ -208,7 +246,7 @@ def train_fn(models, args, fab):
         _, k, r = parse(name)
         g = torch.Generator().manual_seed(args.seed + 17)
 
-        rand = name.startswith("rloop:")
+        rand = is_random(name)
 
         def loss(mod, x, m=m, k=k, r=r, g=g, rand=rand):
             if rand:  # random depth per step, so any loop count works at test time (Huginn-style)
@@ -253,7 +291,7 @@ def test_fn(models, args):
         out[name] = {"bpb": sum(ce[:8]) / 8 / math.log(2), "bpb64": sum(ce) / len(ce) / math.log(2)}
         out[name]["params"] = sum(p.numel() for p in m.parameters())
         _, k, r = parse(name)
-        if name.startswith("loop") or name.startswith("rloop"):
+        if not name.startswith("plain:"):
             depth = {}
             for rr in (int(x) for x in args.test_loops.split(",")):  # test-time depth sweep
                 set_loops(m, k, rr)
@@ -261,7 +299,7 @@ def test_fn(models, args):
                 depth[rr] = sum(c) / len(c) / math.log(2)
             set_loops(m, k, r)
             out[name]["bpb64_by_loops"] = depth
-        if args.halt and name.startswith("rloop:"):
+        if args.halt and is_random(name):
             hb = ev[: args.halt]
             fixed = {}
             for rr in range(1, r + 1):  # fixed depth on the same bytes (loop rr's states don't depend on deeper loops)
@@ -271,7 +309,7 @@ def test_fn(models, args):
             out[name]["halt_fixed_depth_bpb"] = fixed
             for wt in (False, True):
                 out[name][f"halt_{'write' if wt else 'freeze'}"] = halting_curves(m, k, r, hb, wt)
-        if args.halt_compare and name.startswith("rloop:"):
+        if args.halt_compare and is_random(name):
             hb = ev[: args.halt_compare]
             blocks = list(m.blocks)[:k]
             full = sum(block_macs(b, b.mixer.n_heads)[0] for b in blocks)
@@ -286,7 +324,7 @@ def test_fn(models, args):
                         "threshold": rr,
                         "bpb": bpb,
                         "mean_loops": rr,
-                        "macs_per_byte": rr * full + 256 * d + d,
+                        "macs_per_byte": rr * full + 256 * d + d + (d * d if isinstance(m, InjectLM) else 0),
                     }
                 )
             set_loops(m, k, r)
@@ -326,13 +364,14 @@ def halting_curves(m: LeanLM, k: int, r: int, batches, write_through: bool) -> l
             states = [None] * (k * r)
             for t in range(T):
                 h = m.embed(x[:, t : t + 1])
+                pe = inj(m, h)
                 active = torch.ones(B, dtype=torch.bool)
                 out_logp = torch.zeros(B, 256)
                 prev_h = prev_d = prev_lp = None
                 for rr in range(r):
                     for j, blk in enumerate(blocks):
                         i = rr * k + j
-                        h2, s2 = blk(h, states[i])
+                        h2, s2 = blk(h + pe if pe is not None and rr and not j else h, states[i])
                         keep_old = states[i] is not None and not write_through
                         states[i] = _where_state(active, s2, states[i]) if keep_old else s2
                         h = torch.where(active.view(-1, 1, 1), h2, h)
@@ -403,8 +442,11 @@ def fit_probe(m: LeanLM, k: int, r: int, batches, ridge: float = 1.0) -> torch.T
     X, Y = [], []
     for x in batches:
         h = m.embed(x[:, :-1])
+        pe = inj(m, h)
         ces, feats, prev_h, prev_d = [], [], None, None
         for rr in range(r):
+            if pe is not None and rr:
+                h = h + pe
             for blk in blocks:
                 h, _ = blk(h, None)
             ce = -torch.log_softmax(m.head(m.norm(h)), -1).gather(-1, x[:, 1:, None])[..., 0]
@@ -440,13 +482,17 @@ def halting_compare(m: LeanLM, k: int, r: int, batches, probe: torch.Tensor, min
             states = [None] * (k * r)
             for t in range(T):
                 h = m.embed(x[:, t : t + 1])
+                pe = inj(m, h)
+                if pe is not None:
+                    macs += B * d * d  # the injection projection, once per byte
                 active = torch.ones(B, dtype=torch.bool)
                 out_lp = torch.zeros(B, 256)
                 prev_h = prev_d = prev_lp = None
                 for rr in range(r):
                     was = active.clone()
                     for j, blk in enumerate(blocks):
-                        h2, states[rr * k + j] = blk(h, states[rr * k + j])  # write-through for exited bytes
+                        hin = h + pe if pe is not None and rr and not j else h
+                        h2, states[rr * k + j] = blk(hin, states[rr * k + j])  # write-through for exited bytes
                         h = torch.where(active.view(-1, 1, 1), h2, h)
                     na = was.sum().item()
                     loops += na
@@ -507,6 +553,8 @@ def infer_fn(models, args):
     np.savez(data, prompt=prompt.numpy().astype(np.int32))
     jobs = []
     for name, m in models.items():
+        if isinstance(m, InjectLM):
+            continue  # the engine has no input injection
         _, k, r = parse(name)
         variants = [(name, r)]
         if name.startswith("rloop:"):  # random-depth models: decode cost at every test-time loop count

@@ -1028,5 +1028,797 @@
    "mean_loops": 1.0321044921875,
    "macs_per_byte": 358522.34765625
   }
- ]
+ ],
+ "iloop:128,1,8": [
+  {
+   "signal": "fixed",
+   "threshold": 1,
+   "bpb": 2.694485319225745,
+   "mean_loops": 1,
+   "macs_per_byte": 277632
+  },
+  {
+   "signal": "fixed",
+   "threshold": 2,
+   "bpb": 2.4230397054133035,
+   "mean_loops": 2,
+   "macs_per_byte": 505984
+  },
+  {
+   "signal": "fixed",
+   "threshold": 3,
+   "bpb": 2.365742373910646,
+   "mean_loops": 3,
+   "macs_per_byte": 734336
+  },
+  {
+   "signal": "fixed",
+   "threshold": 4,
+   "bpb": 2.3466192145024145,
+   "mean_loops": 4,
+   "macs_per_byte": 962688
+  },
+  {
+   "signal": "fixed",
+   "threshold": 5,
+   "bpb": 2.3413110559748596,
+   "mean_loops": 5,
+   "macs_per_byte": 1191040
+  },
+  {
+   "signal": "fixed",
+   "threshold": 6,
+   "bpb": 2.342680016377896,
+   "mean_loops": 6,
+   "macs_per_byte": 1419392
+  },
+  {
+   "signal": "fixed",
+   "threshold": 7,
+   "bpb": 2.347829305931717,
+   "mean_loops": 7,
+   "macs_per_byte": 1647744
+  },
+  {
+   "signal": "fixed",
+   "threshold": 8,
+   "bpb": 2.3552983189782064,
+   "mean_loops": 8,
+   "macs_per_byte": 1876096
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.0003,
+   "bpb": 2.3548948363635294,
+   "mean_loops": 7.324951171875,
+   "macs_per_byte": 1943018.625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.001,
+   "bpb": 2.3540855637072737,
+   "mean_loops": 6.1558837890625,
+   "macs_per_byte": 1659542.875
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.002,
+   "bpb": 2.3532713523441435,
+   "mean_loops": 5.3074951171875,
+   "macs_per_byte": 1450691.25
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.003,
+   "bpb": 2.3525589068860464,
+   "mean_loops": 4.832275390625,
+   "macs_per_byte": 1332792.5
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.005,
+   "bpb": 2.352289426195518,
+   "mean_loops": 4.2796630859375,
+   "macs_per_byte": 1194803.375
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.01,
+   "bpb": 2.3546343563573213,
+   "mean_loops": 3.658447265625,
+   "macs_per_byte": 1038827.25
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.02,
+   "bpb": 2.3594674218602716,
+   "mean_loops": 3.2208251953125,
+   "macs_per_byte": 928387.875
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.03,
+   "bpb": 2.361918240745097,
+   "mean_loops": 3.0079345703125,
+   "macs_per_byte": 874570.75
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.06,
+   "bpb": 2.3742566113498027,
+   "mean_loops": 2.674072265625,
+   "macs_per_byte": 790131.75
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.1,
+   "bpb": 2.3843332397925296,
+   "mean_loops": 2.466064453125,
+   "macs_per_byte": 737520.75
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.2,
+   "bpb": 2.4013308324692595,
+   "mean_loops": 2.2431640625,
+   "macs_per_byte": 681143.0
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.01,
+   "bpb": 2.3526828574403607,
+   "mean_loops": 7.0501708984375,
+   "macs_per_byte": 1690658.0
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.02,
+   "bpb": 2.346649803250202,
+   "mean_loops": 5.74169921875,
+   "macs_per_byte": 1414389.5
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.03,
+   "bpb": 2.3452247716743697,
+   "mean_loops": 5.06982421875,
+   "macs_per_byte": 1266988.125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.05,
+   "bpb": 2.344341820785533,
+   "mean_loops": 4.4320068359375,
+   "macs_per_byte": 1126319.25
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.07,
+   "bpb": 2.3467407992245866,
+   "mean_loops": 4.0753173828125,
+   "macs_per_byte": 1047620.4375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.1,
+   "bpb": 2.3488973429664664,
+   "mean_loops": 3.7691650390625,
+   "macs_per_byte": 980061.1875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.15,
+   "bpb": 2.3542596787372663,
+   "mean_loops": 3.482666015625,
+   "macs_per_byte": 916838.875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.2,
+   "bpb": 2.357656522434337,
+   "mean_loops": 3.2882080078125,
+   "macs_per_byte": 873927.4375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.3,
+   "bpb": 2.363784041958374,
+   "mean_loops": 3.0931396484375,
+   "macs_per_byte": 830881.3125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.4,
+   "bpb": 2.365487932107821,
+   "mean_loops": 3.0511474609375,
+   "macs_per_byte": 821614.8125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.002,
+   "bpb": 2.3530369999288188,
+   "mean_loops": 7.0438232421875,
+   "macs_per_byte": 1684460.15625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.005,
+   "bpb": 2.3524850677976215,
+   "mean_loops": 6.9481201171875,
+   "macs_per_byte": 1664379.6875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.01,
+   "bpb": 2.3525562515469765,
+   "mean_loops": 6.7855224609375,
+   "macs_per_byte": 1630277.0625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.02,
+   "bpb": 2.3512229454022164,
+   "mean_loops": 6.4285888671875,
+   "macs_per_byte": 1554555.421875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.03,
+   "bpb": 2.350486089954384,
+   "mean_loops": 6.088623046875,
+   "macs_per_byte": 1482050.671875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.05,
+   "bpb": 2.3494946048076417,
+   "mean_loops": 5.3660888671875,
+   "macs_per_byte": 1326848.546875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.08,
+   "bpb": 2.3504392311901565,
+   "mean_loops": 4.4066162109375,
+   "macs_per_byte": 1118838.640625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.12,
+   "bpb": 2.3587816958552277,
+   "mean_loops": 3.4974365234375,
+   "macs_per_byte": 920088.25
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.2,
+   "bpb": 2.394820087837805,
+   "mean_loops": 2.421875,
+   "macs_per_byte": 683037.1875
+  }
+ ],
+ "iloop:128,1,8 bpb64_by_loops": {
+  "1": 2.706655346359353,
+  "2": 2.4352041592341314,
+  "3": 2.380249204563936,
+  "4": 2.362506361788156,
+  "6": 2.3584672605540886,
+  "8": 2.3695905555916537,
+  "12": 2.4072314874153924,
+  "16": 2.451228169775984
+ },
+ "iloop:160,1,6": [
+  {
+   "signal": "fixed",
+   "threshold": 1,
+   "bpb": 2.5215244525426606,
+   "mean_loops": 1,
+   "macs_per_byte": 425120
+  },
+  {
+   "signal": "fixed",
+   "threshold": 2,
+   "bpb": 2.315008416312866,
+   "mean_loops": 2,
+   "macs_per_byte": 783520
+  },
+  {
+   "signal": "fixed",
+   "threshold": 3,
+   "bpb": 2.2761798072362445,
+   "mean_loops": 3,
+   "macs_per_byte": 1141920
+  },
+  {
+   "signal": "fixed",
+   "threshold": 4,
+   "bpb": 2.267640438664279,
+   "mean_loops": 4,
+   "macs_per_byte": 1500320
+  },
+  {
+   "signal": "fixed",
+   "threshold": 5,
+   "bpb": 2.2697255133276766,
+   "mean_loops": 5,
+   "macs_per_byte": 1858720
+  },
+  {
+   "signal": "fixed",
+   "threshold": 6,
+   "bpb": 2.276917440825795,
+   "mean_loops": 6,
+   "macs_per_byte": 2217120
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.0003,
+   "bpb": 2.2768565264267266,
+   "mean_loops": 5.761962890625,
+   "macs_per_byte": 2336299.375
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.001,
+   "bpb": 2.276836698162299,
+   "mean_loops": 5.1766357421875,
+   "macs_per_byte": 2125769.0625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.002,
+   "bpb": 2.276112850057107,
+   "mean_loops": 4.6590576171875,
+   "macs_per_byte": 1935841.5625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.003,
+   "bpb": 2.276750041789698,
+   "mean_loops": 4.329833984375,
+   "macs_per_byte": 1813938.90625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.005,
+   "bpb": 2.2768709038992183,
+   "mean_loops": 3.9234619140625,
+   "macs_per_byte": 1662085.625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.01,
+   "bpb": 2.276263671389052,
+   "mean_loops": 3.42578125,
+   "macs_per_byte": 1474570.9375
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.02,
+   "bpb": 2.2801131595251816,
+   "mean_loops": 3.00732421875,
+   "macs_per_byte": 1314875.0
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.03,
+   "bpb": 2.281941422816685,
+   "mean_loops": 2.802978515625,
+   "macs_per_byte": 1236331.5625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.06,
+   "bpb": 2.2880056775820714,
+   "mean_loops": 2.5107421875,
+   "macs_per_byte": 1123569.6875
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.1,
+   "bpb": 2.2930188566397827,
+   "mean_loops": 2.3343505859375,
+   "macs_per_byte": 1055396.5625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.2,
+   "bpb": 2.302456604321572,
+   "mean_loops": 2.1700439453125,
+   "macs_per_byte": 991882.1875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.01,
+   "bpb": 2.2767640533371893,
+   "mean_loops": 5.933837890625,
+   "macs_per_byte": 2200804.296875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.02,
+   "bpb": 2.2756231873181725,
+   "mean_loops": 5.489990234375,
+   "macs_per_byte": 2066864.921875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.03,
+   "bpb": 2.2732642678205046,
+   "mean_loops": 4.9681396484375,
+   "macs_per_byte": 1903090.625
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.05,
+   "bpb": 2.2708474305619055,
+   "mean_loops": 4.34814453125,
+   "macs_per_byte": 1699861.953125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.07,
+   "bpb": 2.2703856035677124,
+   "mean_loops": 4.0084228515625,
+   "macs_per_byte": 1583332.578125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.1,
+   "bpb": 2.2707406026733703,
+   "mean_loops": 3.7230224609375,
+   "macs_per_byte": 1484606.328125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.15,
+   "bpb": 2.272952556277804,
+   "mean_loops": 3.4224853515625,
+   "macs_per_byte": 1380561.328125
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.2,
+   "bpb": 2.2747703702586586,
+   "mean_loops": 3.22607421875,
+   "macs_per_byte": 1312555.9375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.3,
+   "bpb": 2.275759214195276,
+   "mean_loops": 3.068359375,
+   "macs_per_byte": 1257948.75
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.4,
+   "bpb": 2.276379537688083,
+   "mean_loops": 3.03173828125,
+   "macs_per_byte": 1245269.0625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.002,
+   "bpb": 2.275043332527174,
+   "mean_loops": 5.33642578125,
+   "macs_per_byte": 2013561.0546875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.005,
+   "bpb": 2.2748591681637627,
+   "mean_loops": 5.267333984375,
+   "macs_per_byte": 1991565.8203125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.01,
+   "bpb": 2.2742589261647215,
+   "mean_loops": 5.133056640625,
+   "macs_per_byte": 1947946.38671875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.02,
+   "bpb": 2.2734449729225252,
+   "mean_loops": 4.8638916015625,
+   "macs_per_byte": 1859637.578125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.03,
+   "bpb": 2.274083446757227,
+   "mean_loops": 4.6072998046875,
+   "macs_per_byte": 1774793.10546875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.05,
+   "bpb": 2.2740610254008677,
+   "mean_loops": 4.09912109375,
+   "macs_per_byte": 1605042.7734375
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.08,
+   "bpb": 2.278028700489134,
+   "mean_loops": 3.3924560546875,
+   "macs_per_byte": 1366595.3125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.12,
+   "bpb": 2.286357129148732,
+   "mean_loops": 2.7025146484375,
+   "macs_per_byte": 1130936.11328125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.2,
+   "bpb": 2.3088050062110637,
+   "mean_loops": 2.1285400390625,
+   "macs_per_byte": 932878.76953125
+  }
+ ],
+ "iloop:160,1,6 bpb64_by_loops": {
+  "1": 2.5265900349156314,
+  "2": 2.32212744466485,
+  "3": 2.282215457751407,
+  "4": 2.2730579324748907,
+  "6": 2.282312536583361,
+  "8": 2.3057545619412645,
+  "12": 2.367401184199423,
+  "16": 2.4337423900058943
+ },
+ "iloop:96,2,4": [
+  {
+   "signal": "fixed",
+   "threshold": 1,
+   "bpb": 2.390494761957762,
+   "mean_loops": 1,
+   "macs_per_byte": 293472
+  },
+  {
+   "signal": "fixed",
+   "threshold": 2,
+   "bpb": 2.3329379516306155,
+   "mean_loops": 2,
+   "macs_per_byte": 553056
+  },
+  {
+   "signal": "fixed",
+   "threshold": 3,
+   "bpb": 2.3210346024077735,
+   "mean_loops": 3,
+   "macs_per_byte": 812640
+  },
+  {
+   "signal": "fixed",
+   "threshold": 4,
+   "bpb": 2.3235582328308717,
+   "mean_loops": 4,
+   "macs_per_byte": 1072224
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.0003,
+   "bpb": 2.3234570632807183,
+   "mean_loops": 3.9688720703125,
+   "macs_per_byte": 1137844.125
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.001,
+   "bpb": 2.3232697359648924,
+   "mean_loops": 3.8389892578125,
+   "macs_per_byte": 1106333.625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.002,
+   "bpb": 2.3234878328076323,
+   "mean_loops": 3.61767578125,
+   "macs_per_byte": 1052145.75
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.003,
+   "bpb": 2.323327988621728,
+   "mean_loops": 3.4290771484375,
+   "macs_per_byte": 1005232.3125
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.005,
+   "bpb": 2.3250459651831843,
+   "mean_loops": 3.1495361328125,
+   "macs_per_byte": 934964.8125
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.01,
+   "bpb": 2.3264506583409736,
+   "mean_loops": 2.7569580078125,
+   "macs_per_byte": 834499.6875
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.02,
+   "bpb": 2.3281109936321625,
+   "mean_loops": 2.4306640625,
+   "macs_per_byte": 749305.875
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.03,
+   "bpb": 2.329596485003508,
+   "mean_loops": 2.281982421875,
+   "macs_per_byte": 709823.625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.06,
+   "bpb": 2.3313269988734775,
+   "mean_loops": 2.109130859375,
+   "macs_per_byte": 663372.5625
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.1,
+   "bpb": 2.33265408435621,
+   "mean_loops": 2.05126953125,
+   "macs_per_byte": 647646.75
+  },
+  {
+   "signal": "kl",
+   "threshold": 0.2,
+   "bpb": 2.33266156585345,
+   "mean_loops": 2.0225830078125,
+   "macs_per_byte": 639792.375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.01,
+   "bpb": 2.323558186182257,
+   "mean_loops": 4.0,
+   "macs_per_byte": 1073367.0
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.02,
+   "bpb": 2.323685861382812,
+   "mean_loops": 3.9869384765625,
+   "macs_per_byte": 1070598.375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.03,
+   "bpb": 2.32376136054889,
+   "mean_loops": 3.8980712890625,
+   "macs_per_byte": 1051761.375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.05,
+   "bpb": 2.322664819615121,
+   "mean_loops": 3.5216064453125,
+   "macs_per_byte": 971962.875
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.07,
+   "bpb": 2.3223871618969296,
+   "mean_loops": 3.251708984375,
+   "macs_per_byte": 914753.25
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.1,
+   "bpb": 2.3218348669058524,
+   "mean_loops": 3.0777587890625,
+   "macs_per_byte": 877881.375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.15,
+   "bpb": 2.321007911800444,
+   "mean_loops": 3.015625,
+   "macs_per_byte": 864711.0
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.2,
+   "bpb": 2.3212087991253263,
+   "mean_loops": 3.0084228515625,
+   "macs_per_byte": 863184.375
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.3,
+   "bpb": 2.321226272579449,
+   "mean_loops": 3.0078125,
+   "macs_per_byte": 863055.0
+  },
+  {
+   "signal": "accel",
+   "threshold": 0.4,
+   "bpb": 2.321226272579449,
+   "mean_loops": 3.0078125,
+   "macs_per_byte": 863055.0
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.002,
+   "bpb": 2.3233830841624736,
+   "mean_loops": 3.84326171875,
+   "macs_per_byte": 1040400.7734375
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.005,
+   "bpb": 2.3232991737179494,
+   "mean_loops": 3.804931640625,
+   "macs_per_byte": 1032247.546875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.01,
+   "bpb": 2.323975190282045,
+   "mean_loops": 3.734375,
+   "macs_per_byte": 1017158.90625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.02,
+   "bpb": 2.32437554464735,
+   "mean_loops": 3.5321044921875,
+   "macs_per_byte": 973633.81640625
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.03,
+   "bpb": 2.3234851962581704,
+   "mean_loops": 3.29541015625,
+   "macs_per_byte": 921345.43359375
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.05,
+   "bpb": 2.325459382000316,
+   "mean_loops": 2.8062744140625,
+   "macs_per_byte": 807621.57421875
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.08,
+   "bpb": 2.3298296424627165,
+   "mean_loops": 2.236572265625,
+   "macs_per_byte": 669463.76953125
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.12,
+   "bpb": 2.34132678814663,
+   "mean_loops": 1.810791015625,
+   "macs_per_byte": 563065.55859375
+  },
+  {
+   "signal": "probe",
+   "threshold": 0.2,
+   "bpb": 2.387551457840896,
+   "mean_loops": 1.0487060546875,
+   "macs_per_byte": 371902.81640625
+  }
+ ],
+ "iloop:96,2,4 bpb64_by_loops": {
+  "1": 2.3874688105199278,
+  "2": 2.3287791155375714,
+  "3": 2.3190225155690642,
+  "4": 2.323918700405393,
+  "6": 2.3526304327322394,
+  "8": 2.393624625850694,
+  "12": 2.48886040303971,
+  "16": 2.586795262515222
+ }
 }

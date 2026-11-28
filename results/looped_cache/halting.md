@@ -129,6 +129,9 @@ Ranking, most compute-efficient first:
 4. **KL** (+0.001 to +0.005): the head at every loop is 15% of a d128 block, which eats its savings. At d512 the head
    is ~4%, so KL would close most of that gap.
 
+With input injection (README section 5, `iloop:` models) the ranking is unchanged: acceleration −0.000 to +0.002
+vs fixed at the same MACs, probe +0.002 to +0.007, KL +0.002 to +0.008.
+
 Why adaptivity doesn't pay here: the write-through cost (~13% of a block per exited byte, plus state updates) and the
 signal's cost roughly cancel the loops saved, and on next-byte text the bytes that stop early are not much easier than
 a fixed depth already handles. Differences of ≤ 0.005 bpb are at the edge of this 8 KB eval's resolution; one seed.
