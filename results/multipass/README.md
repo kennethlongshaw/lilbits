@@ -88,6 +88,27 @@ and 7-8 ms for the plain GDN. Decode speed is unchanged.
   convolutions, which make one-hop induction easy. In the H-Net, the map sequences have no spaces, so the main
   network only steps every 16 bytes (the `max_patch` cap), and the per-byte decoder has to do the lookup alone.
 
+## Rerun on FineWeb-Edu (~100 MB, `--corpus fineweb_edu`)
+
+These are the same four models with the same 20 bytes/param, 25% few-shot maps and seed. The text comes from
+FineWeb-Edu instead of the 10 MB mix, and bpb is measured on FineWeb-Edu's own held-out set, so bpb is not comparable
+with the table above. Each run sees 9-15 MB of text, under 0.15 epochs, so no text is repeated.
+
+| model | trained reads | bpb64 | engine bpb64 (W8A8) | continuation bpb, N = 1 / 2 / 3 | recall all, N = 1 / 2 / 3 | recall at 4 shots, N = 1 / 2 / 3 | prefill 512 B, N = 1 / 2 / 3 |
+|---|---|---|---|---|---|---|---|
+| H-Net | 1 | 2.212 | 2.213 | 2.174 / 2.174 / 2.174 | 10 / 9 / 9% | 13 / 11 / 11% | 4.8 / 10.7 / 15.9 ms |
+| H-Net | 2 | 2.211 | 2.212 | 2.179 / 2.179 / 2.179 | 11 / 11 / 11% | 15 / 15 / 16% | 5.3 / 11.8 / 16.3 ms |
+| plain GDN d64 x 8 | 1 | 2.193 | 2.193 | 2.153 / 2.153 / 2.153 | 7 / 7 / 7% | 6 / 7 / 7% | 7.8 / 14.6 / 24.2 ms |
+| plain GDN d64 x 8 | 2 | 2.192 | 2.193 | 2.147 / 2.147 / 2.147 | 4 / 4 / 4% | 3 / 3 / 3% | 8.3 / 15.5 / 23.6 ms |
+
+**Same conclusion with 10x the data.** No model learned the few-shot lookup: the best is 16% at 4 shots, and chance
+is 4%. Extra reads at inference change recall by 1 point or less and continuation bpb by under 0.001. Training
+with 2 reads no longer costs bpb here (2.211 vs 2.212 and 2.192 vs 2.193), so the 0.01 gap on the 10 MB mix was
+probably noise. It still costs 1.6-1.8x the training compute and N times the prefill. The bottleneck is the missing
+lookup (no short conv), not the amount of data.
+
+Files: `fineweb_edu/`.
+
 ## Next, if this is worth another round
 
 - GDN with a short conv (conv_size 4) on the same budget: this is the standard fix for induction in recurrent
@@ -105,3 +126,4 @@ Files: `*.mp.json` (torch eval), `*.mp_engine.json` (engine eval and prefill), `
     uv run python examples/19_multipass_prompt.py eval runs/flagship/best_hnet_o64m96d3.pt --seps 30 10
     uv run python examples/19_multipass_prompt.py engine runs/19/*.pt runs/flagship/best_hnet_o64m96d3.pt
     uv run python examples/19_multipass_prompt.py table runs/19/*.pt
+    # FineWeb-Edu rerun: add --corpus fineweb_edu to each train command (eval / engine read it from the checkpoint)

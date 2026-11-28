@@ -1,0 +1,9 @@
+{"step": 250, "train_bpb": 4.685549121145075, "eval8_bpb": 3.0127796090724943, "s_per_step": 0.9887007108680009, "stream_bytes_per_row": 256.0}
+{"step": 500, "train_bpb": 3.3016317811471736, "eval8_bpb": 2.6759959373837745, "s_per_step": 1.1057087286040006, "stream_bytes_per_row": 256.0}
+{"step": 750, "train_bpb": 3.0221714791344523, "eval8_bpb": 2.5306338576109106, "s_per_step": 1.1283950141519998, "stream_bytes_per_row": 256.0}
+{"step": 1000, "train_bpb": 2.9050826291358667, "eval8_bpb": 2.403584211030111, "s_per_step": 1.1391175439359977, "stream_bytes_per_row": 256.0}
+{"step": 1250, "train_bpb": 2.814029539905284, "eval8_bpb": 2.326762699573073, "s_per_step": 1.12658959322, "stream_bytes_per_row": 256.0}
+{"step": 1500, "train_bpb": 2.7628299621539854, "eval8_bpb": 2.284215739593472, "s_per_step": 1.1341135289800004, "stream_bytes_per_row": 256.0}
+{"step": 1750, "train_bpb": 2.705250344003629, "eval8_bpb": 2.240266583563555, "s_per_step": 1.1390756655160004, "stream_bytes_per_row": 256.0}
+{"step": 2000, "train_bpb": 2.677575631224601, "eval8_bpb": 2.2120870542370326, "s_per_step": 1.143384427511999, "stream_bytes_per_row": 256.0}
+{"step": 2174, "train_bpb": 2.6505105377808498, "eval8_bpb": 2.2005078278175727, "s_per_step": 1.1091115612701172, "stream_bytes_per_row": 256.0}

@@ -11,7 +11,8 @@ the state stays the same size.
 
     models      hnet    the flagship's BEST H-Net (enc 1x64, main 4x96, dec 3x64; examples/flagship_edge_lm.py)
                 plain   plain GDN d64 x 8 (the flagship table's same-bpb baseline)
-    data        lilbits.corpus (~10 MB) with 25% of steps on example 16's few-shot key -> value maps (8 keys)
+    data        lilbits.corpus (~10 MB, or --corpus fineweb_edu / wiki40b: ~100 MB) with 25% of steps on example
+                16's few-shot key -> value maps (8 keys)
     train       --passes 1: plain next-byte LM.
                 --passes N > 1: each row is cut at a random p in [S/4, 3S/4]; the model reads x[:p] N - 1 times
                 (SEP after each), then the whole row x. Loss on pass 1 (x[1..p-1], first sight) and on the final
@@ -103,7 +104,7 @@ def cmd_train(a) -> None:
         cfg = dict(fl.BEST) if a.arch == "hnet" else {**fl.BEST, **PLAIN}
         cfg.pop("fmt")
         cfg.update(heads_outer=cfg["heads"], heads_main=cfg["heads"], seed=a.seed, passes=a.passes,
-                   fewshot_frac=a.fewshot_frac, keys=a.keys)  # fmt: skip
+                   fewshot_frac=a.fewshot_frac, keys=a.keys, corpus=a.corpus)  # fmt: skip
         ck = None
     torch.manual_seed(cfg["seed"])
     model = fl.build(cfg)
@@ -120,9 +121,13 @@ def cmd_train(a) -> None:
         model.load_state_dict(ck["state"])
         opt.load_state_dict(ck["opt"])
         step, log = ck["step"], ck["log"]
-    text, fewshot = CorpusBytes("train", seed=cfg["seed"]), FewShotMapSource(cfg["keys"], seed=cfg["seed"])
+    corpus = cfg.get("corpus", "mixed")
+    text, fewshot = (
+        CorpusBytes("train", seed=cfg["seed"], source=corpus),
+        FewShotMapSource(cfg["keys"], seed=cfg["seed"]),
+    )
     cut = torch.Generator()
-    ev = fl.held_out()[:8]
+    ev = fl.held_out(corpus)[:8]
     S, f, n = cfg["seq"], cfg["fewshot_frac"], cfg["passes"]
 
     def save(final: bool = False) -> None:
@@ -266,9 +271,10 @@ def insequence_accuracy(model, batches: int = 8) -> dict:
 
 def cmd_eval(a) -> None:
     torch.set_num_threads(a.threads)
-    held, rows = fl.held_out(), fewshot_rows()
+    rows = fewshot_rows()
     for p in a.ckpts:
         m, ck = fl.load(p)
+        held = fl.held_out(ck["cfg"].get("corpus", "mixed"))
         t = time.perf_counter()
         res: dict = {"ckpt": p, "params": fl.params(m), "passes_trained": ck["cfg"].get("passes", 1)}
         res["bpb64"] = fl.bpb(m, held)[0]
@@ -315,12 +321,13 @@ def cmd_engine(a) -> None:
     """W8A8 bundle, engine continuation bpb / few-shot recall by N, and the prefill cost of reading a prompt N times."""
     from lilbits.inference import bundle, fused, fused_hnet
 
-    held, rows = fl.held_out(), fewshot_rows()
+    rows = fewshot_rows()
     prompt = np.frombuffer(CorpusBytes("test", seed=7).sample(1, 511)[0].numpy().astype(np.uint8).tobytes(),
                            np.uint8).astype(np.int32)  # fmt: skip
     for p in a.ckpts:
         m, ck = fl.load(p)
         cfg = ck["cfg"]
+        held = fl.held_out(cfg.get("corpus", "mixed"))
         arrays = fused.export(m, "w8a8") if cfg["arch"] == "plain" else fused_hnet.export(m, "w8a8")
         base = Path(p).with_suffix(".w8a8")
         size = bundle.write(base.with_suffix(".w8a8.lbm"), arrays)
@@ -385,6 +392,7 @@ def main() -> None:
     t.add_argument("--fewshot-frac", type=float, default=0.25)
     t.add_argument("--keys", type=int, default=8)
     t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--corpus", default="mixed", help="mixed (~10 MB) | fineweb_edu | wiki40b (~100 MB each)")
     t.add_argument("--threads", type=int, default=1)
     t.add_argument("--log-every", type=int, default=250)
     t.add_argument("--steps", type=int, default=0, help="override the 20 bytes / param budget (smoke runs)")
