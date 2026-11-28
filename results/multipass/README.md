@@ -1,0 +1,107 @@
+# Example 19: multi-pass prompt reading (Just Read Twice, Arora et al. 2024, arXiv:2407.05483)
+
+A recurrent model has to choose what to keep in its fixed-size state when it reads each byte, before it knows what
+will be asked. Reading the prompt again with the state from the first read lets it store things knowing what comes
+later. This is the recurrent analog of example 16's sleep, and it costs prompt bytes only: decode speed and state
+size do not change (`examples/19_multipass_prompt.py`).
+
+    stream (N reads)   prompt SEP prompt SEP ... prompt continuation        (SEP = 0x1E, never in the corpus)
+
+**Result: no win at this size, so the flagship config is unchanged.** None of the from-scratch models learned
+example 16's few-shot lookup in 20 bytes per parameter, with or without repeated prompts. Reading the prompt
+2-3 times at inference adds only 1-2 points of recall to a model that has not learned the lookup. It does not
+help text, and it costs N times the prefill. Training with repeated prompts made recall and text slightly
+*worse* (by 0.01 bpb), at 1.6-1.8x the training compute per step.
+
+## Setup
+
+- Models: the flagship's `BEST` H-Net (enc 1x64, main 4x96, dec 3x64; 731,712 params) and plain GDN d64 x 8
+  (445,184 params), the flagship table's baseline at the same bpb. Both were trained from scratch.
+- Data: `lilbits.corpus` (~10 MB), with 25% of steps on example 16's few-shot key → value maps (8 keys, "cKaF...").
+  The budget is **20 training bytes per parameter**, counting unique row bytes: the repeated reads are compute, not
+  data. Batch 16 x 256, AdamW lr 3e-3 cosine, wd 0.01, seed 0, one CPU thread per run, 4 runs in parallel.
+- Training with 2 passes: each batch is cut at a random p in [64, 192]. The model reads x[:p], then SEP, then the
+  whole row. The loss is on pass 1's prompt bytes (first sight) and on the final pass's bytes after the prompt, so
+  every byte of the row is a target exactly once, as in a plain LM, and the re-read prompt is never a copy target.
+- Inference-only: every model, including the current flagship checkpoint (text only, no maps), is read with
+  N = 1 / 2 / 3. The separator is 0x1E. A newline separator was also tried for the 1-pass models and was worse.
+- Continuation bpb: the 64 x 8 held-out rows of the flagship eval. The first 192 bytes are read N times, then the
+  last 64 bytes are scored.
+- Few-shot recall: prompts of 16 / 32 / 64 / 128 map bytes, then 64 query bytes. It is the accuracy on each key's
+  first query, bucketed by how often the prompt showed that key (chance is 1/26 ≈ 4%). That makes 4,046 items.
+  "In-sequence" is example 16's metric: one pass over 256-byte map sequences, by earlier shots.
+- Engine: W8A8 export, run through the Rust engine (`lilbits.inference.fused_hnet` / `fused`, one thread). Prefill
+  is the median of 21 runs of reading a 512-byte prompt N times. This VM is slower than the flagship README's machine:
+  the CLI prefills the flagship at 93K B/s here, against 133K there.
+
+## Results
+
+| model | trained reads | bpb64 (1 read) | read N | continuation bpb | recall 0 / 1 / 2 / 4 / 6+ shots | recall, all | engine recall | prefill, 512 B prompt (engine) |
+|---|---|---|---|---|---|---|---|---|
+| flagship checkpoint (text only) | 1 | 2.156 | 1 | 2.132 | 0 / 0 / 0 / 0 / 0% | 0% | 0% | 5.4 ms |
+| | | | 2 | 2.134 | 0 / 0 / 0 / 0 / 0% | 0% | 0% | 10.7 ms |
+| | | | 3 | 2.135 | 0 / 0 / 0 / 0 / 0% | 0% | 0% | 15.5 ms |
+| H-Net, 25% maps | 1 | 2.249 | 1 | 2.227 | 3 / 8 / 11 / 14 / 12% | 11% | 11% | 6.1 ms |
+| | | | 2 | 2.228 | 3 / 9 / 13 / 16 / 13% | 12% | 12% | 10.6 ms |
+| | | | 3 | 2.228 | 3 / 10 / 14 / 16 / 14% | **13%** | 12% | 15.3 ms |
+| H-Net, 25% maps | 2 | 2.256 | 1 | 2.239 | 4 / 7 / 7 / 7 / 9% | 8% | 7% | 5.4 ms |
+| | | | 2 | 2.239 | 4 / 6 / 7 / 7 / 9% | 8% | 7% | 10.4 ms |
+| | | | 3 | 2.239 | 4 / 7 / 7 / 6 / 9% | 7% | 8% | 15.8 ms |
+| plain GDN d64 x 8, 25% maps | 1 | 2.234 | 1 | 2.218 | 6 / 8 / 7 / 9 / 10% | 8% | 8% | 7.5 ms |
+| | | | 2 | 2.218 | 5 / 9 / 9 / 9 / 12% | 9% | 9% | 14.4 ms |
+| | | | 3 | 2.218 | 5 / 9 / 8 / 10 / 12% | 9% | 9% | 22.7 ms |
+| plain GDN d64 x 8, 25% maps | 2 | 2.243 | 1 | 2.224 | 3 / 4 / 5 / 3 / 5% | 4% | 4% | 7.5 ms |
+| | | | 2 | 2.224 | 3 / 4 / 6 / 3 / 6% | 4% | 5% | 15.4 ms |
+| | | | 3 | 2.224 | 3 / 4 / 6 / 3 / 6% | 5% | 4% | 24.9 ms |
+
+In-sequence accuracy (example 16's metric) at 4 / 6+ shots: H-Net 1 read 15% / 16%, H-Net 2 reads 10% / 11%,
+plain 1 read 10% / 11%, plain 2 reads 3% / 4%. Example 16's attention model got 17% / 23% without sleep and
+97% / 99.8% with it.
+
+| cost | H-Net 1 read | H-Net 2 reads | plain 1 read | plain 2 reads |
+|---|---|---|---|---|
+| training s / step (1 thread, 4 runs in parallel) | 0.66 | 1.17 | 1.06 | 1.68 |
+| bytes read per training row | 256 | 385 (mean) | 256 | 385 |
+| engine bpb64, W8A8 | 2.250 | 2.257 | 2.235 | 2.244 |
+| W8A8 bundle / recurrent state | 0.84 MB / 54 KB | same | 0.54 MB / 33 KB | same |
+
+The prefill cost is linear in the number of reads: about 5.3 ms per extra read of a 512-byte prompt for the H-Net,
+and 7-8 ms for the plain GDN. Decode speed is unchanged.
+
+## Read
+
+- **The mechanism needs a model that can do the lookup at all, and none of these could.** Re-reading helps a
+  recurrent model decide *what* to store. All four models stayed near chance on the map task, with 1 read or 2,
+  in the same way that example 16's model without sleep did (17% at 4 shots). With no lookup to improve, a second
+  read only nudges the 1-read H-Net from 11% to 13%.
+- **Training with repeated prompts hurt a little.** At the same unique-data budget, both 2-read models came out
+  about 0.01 bpb worse on text and lower on recall. A likely cause is that the step budget is the same while about
+  a third of every training stream is a re-read prompt with no loss on it, so the model gets less signal on text per
+  unit of compute. One seed, so gaps under ~0.03 bpb are not settled (results/fused). The recall gap of 8% against
+  11% (H-Net) is about 4-5 standard errors over 4,046 items, though items in the same row are correlated.
+- **Text does not benefit.** Continuation bpb moves by 0.002 or less at N = 2 or 3 for every model. For the
+  text-only flagship it gets slightly worse (+0.002 at N = 2, +0.003 at N = 3), because the restarted prompt is
+  out of distribution for it.
+- **Why the lookup is hard here.** All GDN blocks in these models use `conv_size=1`, so there is no short
+  convolution or token shift. To write "key → value" into the state at the value byte, the key's identity first
+  has to reach that position through another layer. The models in the JRT paper (Based, Mamba, GLA) all have short
+  convolutions, which make one-hop induction easy. In the H-Net, the map sequences have no spaces, so the main
+  network only steps every 16 bytes (the `max_patch` cap), and the per-byte decoder has to do the lookup alone.
+
+## Next, if this is worth another round
+
+- GDN with a short conv (conv_size 4) on the same budget: this is the standard fix for induction in recurrent
+  models, and it is what would let a second read show the JRT effect. It costs about 4 x d MACs per byte per layer.
+- Loss on the re-read prompt with a small weight, or a 1-read / 2-read mix during training, so that the extra
+  compute is not spent without signal.
+
+Files: `*.mp.json` (torch eval), `*.mp_engine.json` (engine eval and prefill), `*_train_log.jsonl`.
+
+    uv run python examples/19_multipass_prompt.py train runs/19/hnet_p1.pt --arch hnet --passes 1   # ~40 min
+    uv run python examples/19_multipass_prompt.py train runs/19/hnet_p2.pt --arch hnet --passes 2   # ~70 min
+    uv run python examples/19_multipass_prompt.py train runs/19/plain_p1.pt --arch plain --passes 1
+    uv run python examples/19_multipass_prompt.py train runs/19/plain_p2.pt --arch plain --passes 2
+    uv run python examples/19_multipass_prompt.py eval runs/19/*.pt
+    uv run python examples/19_multipass_prompt.py eval runs/flagship/best_hnet_o64m96d3.pt --seps 30 10
+    uv run python examples/19_multipass_prompt.py engine runs/19/*.pt runs/flagship/best_hnet_o64m96d3.pt
+    uv run python examples/19_multipass_prompt.py table runs/19/*.pt
