@@ -12,7 +12,9 @@ indexer never learned to match the main attention well (index KL ~1.1 nats at th
 
 Second design (below): looping one wide GDN+MSA block, example 15's recipe, works much better. Attention makes
 the loop worth 0.02-0.05 bpb over looped GDN at the same params, and dense looped GDN+attention comes within 0.013 of
-plain GDN, but plain GDN is still best on bpb and about 3x faster to decode.
+plain GDN on the mixed corpus, but plain GDN is still best there and about 3x faster to decode. On fineweb-edu at
+~500K params, looped GDN + dense attention is the best model, 0.014 bpb ahead of plain GDN (within seed noise), at
+about 3.5x plain's decode time. Sparse MSA stays about 0.03 bpb behind dense everywhere.
 
 ## Setup
 
@@ -105,6 +107,29 @@ Reproduce:
       uv run python examples/17_looped_msa.py --mode test --ckpt runs/$m.pt
       uv run python examples/17_looped_msa.py --mode infer --gen 256 --ckpt runs/$m.pt
     done
+
+### On the 100 MB fineweb-edu corpus
+
+The same four models at width 160 (hyb 494K params), trained on `--corpus fineweb_edu` (FineWeb-Edu bytes from the
+corpus loader in PR #1, 100 MB train, 5 MB held-out from the validation split), 20 bytes per own parameter
+(9.7-10.1 MB, a tenth of an epoch, no repeats). Held-out bpb on fineweb-edu's own test split:
+
+| model | params | width | best held-out bpb (loops) | bpb at 1 / 2 / 3 / 4 / 6 / 8 loops | decode ms/B at 1 / 4 / 6 loops |
+|---|---|---|---|---|---|
+| hyb_dense | 494K | 160 | **2.140** (4) | 2.269 / 2.162 / 2.143 / 2.140 / 2.149 / 2.167 | 1.1-1.8 / 4.7-4.9 / 7.2-7.7 |
+| plain2 | 490K | 132 | 2.154 | | **1.2-1.4** |
+| rgdn | 503K | 180 | 2.155 (4) | 2.470 / 2.208 / 2.165 / 2.155 / 2.161 / 2.181 | 0.8 / 2.6-3.5 / 3.5-4.6 |
+| hyb | 494K | 160 | 2.174 (4) | 2.326 / 2.201 / 2.178 / 2.174 / 2.182 / 2.201 | 1.7-1.9 / 5.5-5.8 / 8.1-8.8 |
+
+- At this size and data, looped GDN with dense attention is the best model: 0.014 bpb better than plain GDN at the
+  same params. That is inside example 15's seed noise (0.01-0.03), and it costs about 3.5x plain's decode time at 4
+  loops. Looped GDN alone ties plain GDN (2.155 vs 2.154), so looping alone pays more here than on the mixed corpus.
+- Attention still adds 0.015 bpb (dense) over looped GDN alone. Sparse MSA is still 0.034 worse than dense and
+  slower to decode at 768 bytes of context; index KL ended at 0.74.
+- Training took ~85 min for the looped models (4 in parallel on 4 cores); doubling params at 20 bytes/param is ~4x that.
+
+Reproduce: the commands above with `--corpus fineweb_edu --d 160` (needs the fineweb_edu source in
+`lilbits.corpus`).
 
 ## Not tested
 - Several seeds (example 15 measured 0.01-0.03 bpb seed noise, so the msa_l1 vs gdn_p gap is within noise; the
