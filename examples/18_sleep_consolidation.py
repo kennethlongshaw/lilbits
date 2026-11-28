@@ -51,7 +51,7 @@ SYL = ("ka", "lo", "mi", "ra", "ten", "vor", "sil", "an", "dru", "el", "fen", "g
 
 
 def add_args(ap):
-    ap.add_argument("--data", default="corpus", choices=["corpus", "shakespeare"])
+    ap.add_argument("--data", default="corpus", choices=["corpus", "shakespeare", "fineweb_edu", "wiki40b"])
     ap.add_argument("--steps", type=int, default=4, help="pretraining steps (default: smoke run)")
     ap.add_argument(
         "--bytes-per-param", type=float, default=0, help="if > 0: pretrain on this many bytes per base parameter"
@@ -74,6 +74,9 @@ def add_args(ap):
     ap.add_argument("--n-dreams", type=int, default=32)
     ap.add_argument("--anchor", type=float, default=1.0, help="anchor KL on general text during seeding (0 = off)")
     ap.add_argument("--sleep-lr", type=float, default=1e-2)
+    ap.add_argument(
+        "--query-prompts", type=float, default=0.0, help="fraction of dream prompts cut right before a number"
+    )
     ap.add_argument("--lam", type=float, default=0.5, help="on-policy fraction of distillation batches")
     ap.add_argument("--alpha", type=float, default=0.8, help="divergence weight vs the LTI reward")
     ap.add_argument("--lr", type=float, default=2e-3)
@@ -129,12 +132,14 @@ def left_pad(rows: list[bytes], width: int = 0) -> torch.Tensor:
     return torch.tensor([list(b"\n" * (n - len(r)) + r) for r in rows])
 
 
-def prompts_from(facts: list[tuple[str, str]], batch: int, rng: random.Random) -> torch.Tensor:
-    """Prefixes of the session's sentences cut at random points: the context C that dreams are sampled from."""
+def prompts_from(facts: list[tuple[str, str]], batch: int, rng: random.Random, query_frac: float = 0.0) -> torch.Tensor:
+    """Prefixes of the session's sentences cut at random points: the context C that dreams are sampled from. A
+    fraction query_frac is cut right before the number, so those dreams answer the question recall asks."""
     rows = []
     for _ in range(batch):
         s = sentence(rng.choice(facts))
-        rows.append(b"\n" + s[: rng.randint(2, len(s) - 6)])
+        cut = len(s) - 6 if rng.random() < query_frac else rng.randint(2, len(s) - 6)  # len - 6: "...number is "
+        rows.append(b"\n" + s[:cut])
     return left_pad(rows, width=max(len(sentence(f)) for f in facts))  # one width per session
 
 
@@ -150,8 +155,15 @@ def recall(model: ConsolidatingLM, facts: list[tuple[str, str]], fast: bool = Fa
     )
 
 
+SOURCE = {"corpus": "mixed", "fineweb_edu": "fineweb_edu", "wiki40b": "wiki40b"}
+
+
 def text_source(args, split: str, seed: int):
-    return (CorpusBytes if args.data == "corpus" else ShakespeareBytes)(split, seed=seed)
+    return (
+        ShakespeareBytes(split, seed=seed)
+        if args.data == "shakespeare"
+        else CorpusBytes(split, seed, SOURCE[args.data])
+    )
 
 
 def train_fn(models, args, fab):
@@ -226,7 +238,7 @@ def train_fn(models, args, fab):
                         model.reset_fast()
                     else:
                         t0 = time.perf_counter()
-                        pf = lambda i, k=k, r=r: prompts_from(facts[k], s.batch, r)
+                        pf = lambda i, k=k, r=r: prompts_from(facts[k], s.batch, r, args.query_prompts)
                         anchor = lambda i: text.sample(s.batch, args.seq // 2)[:, :-1]
                         row.update(sleep(model, pf, s, dreaming=meth == "sleep", generator=g, anchor_fn=anchor))
                         row["sleep_s"] = time.perf_counter() - t0

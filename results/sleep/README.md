@@ -45,6 +45,30 @@ explain, because this Python decode path spends overhead on the cache concatenat
 
 Files: `16_train_N{1,2,4}.json` (training metrics), `16_test_corpus_20bpp.json`, `16_infer.json`.
 
+### Rerun on 100 MB FineWeb-Edu (`--data fineweb_edu`)
+
+Same recipe, scaled up within what a 4-core CPU can train at **20 bytes per parameter**. The model is d = 128 with
+4 layers: 721,792 parameters without the gates, 3,525 steps of batch 16 × 256, which is 14.4 MB of the 100 MB
+train split. The held-out set is the corpus's fixed 5 MB. N = 4 was left out to save time (it would have taken
+about 3 hours).
+
+    uv run python examples/16_sleep_lm.py --data fineweb_edu --d 128 --batch 16 --bytes-per-param 20 --keys 8 \
+        --fewshot-frac 0.25 --loops 1   # and --loops 2 --threads 2
+
+| | N = 1 (no sleep) | N = 2 |
+|---|---|---|
+| final train loss (mean of the last 10% of steps) | 1.676 | **1.431** |
+| step where the loss curve drops | none | ~1,000 |
+| few-shot map accuracy, 1 / 2 / 4 / 6+ shots | 11% / 14% / 16% / 21% | 36% / 69% / 96% / **99.9%** |
+| held-out FineWeb-Edu bits per byte | 2.101 | **2.056** |
+| last-window bpb with 32 / 224 bytes of prefix | 2.103 / 2.096 | 2.056 / 2.050 |
+| decode, bytes/s; one sleep | 568; n/a | 524; 2.4 ms |
+| training step | 0.51 s (1 thread) | 0.64 s (2 threads) |
+
+The 10 MB result replicates, and the gap is larger here. Sleep learned the in-context lookup and N = 1 did not,
+and N = 2 is 0.045 bpb better on held-out web text (0.009 at the smaller size). Again one seed.
+Files: `16_fineweb_{train_N1,train_N2,test,infer}.json`.
+
 ## Example 18: continual learning with sleep consolidation (Behrouz et al. 2026, arXiv:2606.03979)
 
 The model lives through 3 sessions of 6 new facts each, such as "Kalomi Tenvor's number is 4821.". While awake it
@@ -76,6 +100,12 @@ byte. That gets the format right but not the 4 digits. The "anchor", which is an
 paper, adds a KL to the pre-session model on general text. It is what keeps the base intact (2.66 bpb vs 5.74
 without it), while dreaming hurts the base (3.48). Slow memory costs 16.9 KB per session (3.6% of the base in
 FP16), and decode with 3 experts on runs about as fast as the base.
+
+**Rerun on 100 MB FineWeb-Edu** (`--data fineweb_edu --d 96`, 504,864 base parameters, 10.1 MB at 20 bytes per
+parameter; `18_fineweb_edu.json`): same picture. Recall while awake is 100 / 100 / 83 (sleep) or 100% (the rest).
+After all sessions only SFT recalls anything, and only its last session. Sleep keeps 0%, with seeding stalling at
+a KL of 0.10 to 0.13. The base is stronger here (2.393 bpb), and sleep with the anchor drifts less: 2.419 without
+dreaming, 2.563 with it, against 3.956 for SFT.
 
 Likely next steps: more seeding steps or a higher expert rank; dream prompts that end exactly at "number is "; or
 the paper's in-context teacher (the facts in context) in place of the fast adapter. One seed.

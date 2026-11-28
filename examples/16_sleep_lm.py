@@ -47,16 +47,23 @@ from lilbits.shakespeare import ShakespeareBytes
 MAX_SHOTS = 6
 
 
+SOURCE = {"corpus": "mixed", "fineweb_edu": "fineweb_edu", "wiki40b": "wiki40b"}
+
+
 def text_source(args, split: str, seed: int):
-    return (CorpusBytes if args.data == "corpus" else ShakespeareBytes)(split, seed=seed)
+    return (
+        ShakespeareBytes(split, seed=seed)
+        if args.data == "shakespeare"
+        else CorpusBytes(split, seed, SOURCE[args.data])
+    )
 
 
 def add_args(ap):
     ap.add_argument(
         "--data",
         default="shakespeare",
-        choices=["shakespeare", "corpus"],
-        help="text: tiny-shakespeare (1.1 MB) or the ~10 MB corpus (lilbits.corpus: Shakespeare, Gutenberg, webtext)",
+        choices=["shakespeare", "corpus", "fineweb_edu", "wiki40b"],
+        help="tiny-shakespeare (1.1 MB), the ~10 MB mixed corpus, or 100 MB FineWeb-Edu / Wiki40B (lilbits.corpus)",
     )
     ap.add_argument("--steps", type=int, default=4, help="training steps per model (default: smoke run)")
     ap.add_argument(
