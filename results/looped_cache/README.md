@@ -172,6 +172,35 @@ corpus). bpb64 vs test-time loops, rloop → iloop:
   to +0.002), KL and the probe trail by 0.002-0.008. Fixed depth stays the most compute-efficient.
 - The Rust engine has no injection yet (one extra add per loop of a precomputed vector), so no CPU timings for these.
 
+## 6. On FineWeb-Edu (100 MB), 20 bytes/param
+
+`--corpus fineweb_edu` (lilbits.corpus, 100 MB train / 5 MB held-out from the validation split; each model sees
+~0.1 epoch, so no repeats). ~0.5M params each, so 9-10M training bytes. bpb64 is held out; decode is the Rust engine,
+W8A8, 1 thread, medians of 7 (`rows_fineweb.json`). MACs/B as in section 2.
+
+| model | params | MACs/B | bpb64 (best depth) | decode ms/B | prefill B/s |
+|---|---|---|---|---|---|
+| **plain:96,4** | 509K | 0.54M | **2.121** | **0.016** | 75,000 |
+| loop:180,1,4 (fixed 4) | 470K | 1.85M | 2.144 | 0.046 hot / 0.076 cold | 26,600 |
+| plain:128,2 | 458K | 0.49M | 2.174 | 0.012 | 103,400 |
+| iloop:180,1,6 (input injection) | 502K | 1.9M at 4 | 2.188 (4 loops) | (no engine support) | |
+| rloop:180,1,6 | 470K | 1.85M at 4 | 2.192 (4 loops) | 0.046 at 4 | 26,400 |
+
+Test-time depth, bpb64: rloop 2.462 / 2.241 / 2.201 / **2.192** / 2.199 / 2.220 / 2.277 / 2.345 at 1/2/3/4/6/8/12/16
+loops; iloop 2.426 / 2.231 / 2.197 / **2.188** / 2.193 / 2.210 / 2.255 / 2.307. The fixed-4 model collapses off its
+trained depth (4.112 at 1 loop, 2.394 at 8).
+
+- With real data diversity, **looping loses on quality per parameter too**: a plain 4-layer stack at width 96 beats a
+  single 180-wide block looped 4x by 0.023 bpb at about the same params, with 3.4x fewer MACs and 2.9x faster decode.
+  (On the 10 MB mixed corpus they tied; section 2.) Looping only beats the shallower plain:128,2, at 3.8x its MACs.
+- Random-depth training costs 0.048 bpb against fixed-depth training at the same 4 loops here (0.04 on mixed).
+  Input injection gives back 0.004 of it (0.02-0.03 on mixed), and extrapolation past the trained depth still
+  degrades, a bit less with injection (+0.12 vs +0.15 at 16 loops).
+- Halting (8 KB of the FineWeb test split, all costs counted): acceleration +0.000 / +0.001 vs fixed depth at the
+  same MACs, KL +0.001 / +0.003, probe +0.002 / +0.003. Same ranking as before; fixed depth is the most efficient.
+- Shared weights still pay where the unrolled weights exceed L2: loop:180,1,4 hot 0.046 vs cold 0.076 ms/B (2 MB
+  unrolled, 1 thread).
+
 ## What this means for the flagship
 - If the constraint is **decode speed or CPU per byte**, don't loop: at any quality we measured, a plain GDN stack is
   cheaper. Shared weights fix the re-streaming, but the loops' MACs stay.
