@@ -9,7 +9,7 @@ the state stays the same size.
 
     stream (N passes)   prompt SEP prompt SEP ... prompt continuation        (N - 1 extra copies, SEP = 0x1E)
 
-    models      hnet    the flagship's BEST H-Net (enc 1x64, main 4x96, dec 3x64; examples/flagship_edge_lm.py)
+    models      hnet    the flagship's BEST_HNET (enc 1x64, main 4x96, dec 3x64; examples/flagship_edge_lm.py)
                 plain   plain GDN d64 x 8 (the flagship table's same-bpb baseline)
     data        lilbits.corpus (~10 MB, or --corpus fineweb_edu / wiki40b: ~100 MB) with 25% of steps on example
                 16's few-shot key -> value maps (8 keys)
@@ -71,8 +71,8 @@ PLAIN = {"arch": "plain", "d": 64, "layers": 8, "heads": 4}  # the flagship tabl
 
 def build(cfg: dict) -> torch.nn.Module:
     """fl.build, then (cfg["conv_size"] > 1) a causal short conv of that width on every GDN block's q / k / v, as in
-    the models of the JRT paper. conv_size 1 (the flagship's default) is a per-channel scale; only that one runs on the
-    Rust engine."""
+    the models of the JRT paper. conv_size 1 is a per-channel scale; the Rust engine runs
+    both (conv > 1 keeps the q/k/v history in its state)."""
     model = fl.build(cfg)
     c = cfg.get("conv_size", 1)
     if c > 1:
@@ -125,7 +125,8 @@ def cmd_train(a) -> None:
         cfg = ck["cfg"]
         print(f"resuming {path} at step {ck['step']}/{cfg['steps']}")
     else:
-        cfg = dict(fl.BEST) if a.arch == "hnet" else {**fl.BEST, **PLAIN}
+        base = {"hnet": fl.BEST_HNET, "plain": {**fl.BEST_HNET, **PLAIN}, "flagship": {**fl.BEST_HNET, **fl.BEST}}
+        cfg = dict(base[a.arch])
         cfg.pop("fmt")
         cfg.update(heads_outer=cfg["heads"], heads_main=cfg["heads"], seed=a.seed, passes=a.passes,
                    fewshot_frac=a.fewshot_frac, keys=a.keys, corpus=a.corpus, conv_size=a.conv_size)  # fmt: skip
@@ -351,9 +352,6 @@ def cmd_engine(a) -> None:
     for p in a.ckpts:
         m, ck = load(p)
         cfg = ck["cfg"]
-        if cfg.get("conv_size", 1) > 1:
-            print(p, "skipped: the Rust engine runs conv_size=1 GDN blocks only")
-            continue
         held = fl.held_out(cfg.get("corpus", "mixed"))
         arrays = fused.export(m, "w8a8") if cfg["arch"] == "plain" else fused_hnet.export(m, "w8a8")
         base = Path(p).with_suffix(".w8a8")
@@ -415,7 +413,8 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
     t.add_argument("ckpt")
-    t.add_argument("--arch", choices=["hnet", "plain"], default="hnet")
+    t.add_argument("--arch", choices=["hnet", "plain", "flagship"], default="hnet",
+                   help="hnet: BEST_HNET; plain: GDN d64 x 8; flagship: BEST (give its --conv-size)")  # fmt: skip
     t.add_argument("--passes", type=int, default=2, help="prompt reads per training row (1 = plain LM)")
     t.add_argument("--fewshot-frac", type=float, default=0.25)
     t.add_argument("--keys", type=int, default=8)

@@ -53,6 +53,11 @@ BEST = {
     "arch": "plain", "d": 96, "layers": 4, "heads": 4, "conv_size": 4, "corpus": "fineweb_edu",
     "bytes_per_param": 20, "batch": 16, "seq": 256, "lr": 3e-3, "wd": 0.01, "fmt": "w8a8",
 }  # fmt: skip
+# The space-patched H-Net that was BEST on the ~10 MB mixed corpus (and the `--arch hnet` defaults below).
+BEST_HNET = {
+    "arch": "hnet", "d_outer": 64, "d_main": 96, "heads": 4, "n_enc": 1, "n_main": 4, "n_dec": 3, "align": "start",
+    "max_patch": 16, "bytes_per_param": 20, "batch": 16, "seq": 256, "lr": 3e-3, "wd": 0.01, "fmt": "w8a8",
+}  # fmt: skip
 
 
 def build(cfg: dict) -> nn.Module:

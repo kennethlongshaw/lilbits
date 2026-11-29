@@ -1,9 +1,13 @@
 //! Standalone CLI: run a `.lbm` bundle (plain GDN LM or SpaceHNet) with no Python.
 //!
-//!     lilbits MODEL.lbm [--prompt TEXT] [-n BYTES] [--temperature T] [--top-k K] [--seed S]
-//!     lilbits MODEL.lbm --bench [--n_gen N] [--rounds R]      # one JSON line: prefill / decode speed, RSS
+//!     lilbits MODEL.lbm [--prompt TEXT] [-n BYTES] [--temperature T] [--top-k K] [--seed S] [--reads N]
+//!     lilbits MODEL.lbm --bench [--gen N] [--rounds R] [--reads N]   # one JSON line: prefill / decode speed, RSS
 //!
 //! Greedy decoding (--temperature 0) runs the engine's native loop; sampling feeds one byte per call.
+//! --reads N (default 1) reads the prompt N times before generating, `prompt SEP prompt SEP ... prompt` with
+//! SEP = 0x1E, carrying the state (Just Read Twice, Arora et al. 2024; examples/19_multipass_prompt.py). The second
+//! read lets a model that can do in-context lookup store what the rest of the prompt asks for. Costs N x prefill;
+//! decode speed and state size are unchanged. Only the prompt is echoed.
 
 use lilbits_fused::bundle::{Bundle, Session};
 use std::io::Write;
@@ -62,10 +66,27 @@ fn sample(logits: &[f32], temp: f64, top_k: usize, rng: &mut Rng) -> i32 {
     idx[k - 1] as i32
 }
 
+/// SEP between reads of the prompt (ASCII record separator, never in the training text).
+const SEP: i32 = 0x1E;
+
+/// `prompt SEP prompt SEP ... prompt`: the prompt `reads` times (reads >= 1).
+fn multi_read(p: &[i32], reads: usize) -> Vec<i32> {
+    let mut v = Vec::with_capacity(reads * (p.len() + 1));
+    for r in 0..reads.max(1) {
+        if r > 0 {
+            v.push(SEP);
+        }
+        v.extend_from_slice(p);
+    }
+    v
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 || args[1] == "-h" || args[1] == "--help" {
-        eprintln!("usage: lilbits MODEL.lbm [--prompt TEXT] [-n N] [--temperature T] [--top-k K] [--seed S] [--bench]");
+        eprintln!(
+            "usage: lilbits MODEL.lbm [--prompt TEXT] [-n N] [--temperature T] [--top-k K] [--seed S] [--reads N] [--bench]"
+        );
         std::process::exit(2);
     }
     let (mut prompt, mut n, mut temp, mut top_k, mut seed) = (
@@ -75,7 +96,7 @@ fn main() {
         40usize,
         1u64,
     );
-    let (mut bench, mut n_gen, mut rounds) = (false, 256usize, 5usize);
+    let (mut bench, mut n_gen, mut rounds, mut reads) = (false, 256usize, 5usize, 1usize);
     let mut i = 2;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -87,6 +108,7 @@ fn main() {
             "--seed" => seed = v.parse().expect("--seed"),
             "--gen" => n_gen = v.parse().expect("--n_gen"),
             "--rounds" => rounds = v.parse().expect("--rounds"),
+            "--reads" => reads = v.parse::<usize>().expect("--reads").max(1),
             "--bench" => {
                 bench = true;
                 i += 1;
@@ -100,7 +122,7 @@ fn main() {
     let b = Bundle::open(&args[1]).unwrap_or_else(|e| panic!("{e}"));
     let mut s = Session::new(&b, 64).unwrap_or_else(|e| panic!("{e}"));
     if bench {
-        let p: Vec<i32> = BENCH_PROMPT.bytes().map(|c| c as i32).collect();
+        let p = multi_read(&BENCH_PROMPT.bytes().map(|c| c as i32).collect::<Vec<_>>(), reads);
         s.feed(&p[..32]);
         s.greedy(argmax(&s.logits), 8);
         let mut best = (f64::INFINITY, 0.0, 0.0, 0.0, 0i64);
@@ -121,7 +143,8 @@ fn main() {
         println!(
             "{{\"decode_ms_per_byte\": {:.4}, \"decode_bytes_per_s\": {:.0}, \"decode_cpu_ms_per_byte\": {:.4}, \
              \"prefill_bytes_per_s\": {:.0}, \"main_steps_per_byte\": {:.4}, \"bundle_bytes\": {}, \
-             \"state_bytes\": {}, \"rss_mib\": {:.2}, \"peak_rss_mib\": {:.2}, \"rss_before_model_mib\": {:.2}}}",
+             \"state_bytes\": {}, \"rss_mib\": {:.2}, \"peak_rss_mib\": {:.2}, \"rss_before_model_mib\": {:.2}, \
+             \"reads\": {}, \"prompt_ms\": {:.3}}}",
             dw / n_gen as f64 * 1e3,
             n_gen as f64 / dw,
             dc / n_gen as f64 * 1e3,
@@ -131,11 +154,13 @@ fn main() {
             s.weight_floats_state(),
             status_kib("VmRSS:") / 1024.0,
             status_kib("VmHWM:") / 1024.0,
-            rss0 / 1024.0
+            rss0 / 1024.0,
+            reads,
+            pw * 1e3
         );
         return;
     }
-    let p: Vec<i32> = prompt.bytes().map(|c| c as i32).collect();
+    let p = multi_read(&prompt.bytes().map(|c| c as i32).collect::<Vec<_>>(), reads);
     s.feed(&p);
     let t = Instant::now();
     let out: Vec<i32> = if temp <= 0.0 {

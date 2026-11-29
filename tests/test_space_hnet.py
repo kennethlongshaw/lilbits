@@ -172,3 +172,9 @@ def test_conv4_engine_matches_torch(kind, tmp_path):
         out = subprocess.run([str(BIN), str(tmp_path / "m.lbm"), "--prompt", prompt, "-n", "30", "--temperature", "0"],
                              capture_output=True, check=True).stdout  # fmt: skip
         assert out == prompt.encode() + ref_b + b"\n"
+        lw.reset()  # --reads 2: prompt SEP prompt, then decode; only the prompt is echoed
+        lw.prefill([*prompt.encode(), 0x1E, *prompt.encode()])
+        ref_2 = bytes(lw.generate(30))
+        cmd = [str(BIN), str(tmp_path / "m.lbm"), "--prompt", prompt, "-n", "30", "--temperature", "0", "--reads", "2"]
+        out = subprocess.run(cmd, capture_output=True, check=True).stdout
+        assert out == prompt.encode() + ref_2 + b"\n"
