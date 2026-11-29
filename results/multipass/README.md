@@ -115,8 +115,8 @@ Files: `fineweb_edu/`.
 
 These runs use the same four models, data, budget and seed as the FineWeb-Edu runs above. The only change is a causal depthwise conv of width
 4 on every GDN block's q / k / v, which is the standard GDN layout and the one the JRT paper's models use. It adds
-5,760 params to the H-Net and 4,608 to the plain GDN. These are torch numbers only, because the Rust engine runs
-`conv_size=1` blocks only.
+5,760 params to the H-Net and 4,608 to the plain GDN. These are torch numbers. The engine has since gained the conv: see the next
+section.
 
 | model | trained reads | bpb64 | continuation bpb (N = 1) | recall at 1 shot, N = 1 / 2 / 3 | recall at 4 shots, N = 1 / 2 / 3 | recall all, N = 1 / 2 / 3 | in-sequence at 4 shots |
 |---|---|---|---|---|---|---|---|
@@ -151,9 +151,41 @@ These runs use the same four models, data, budget and seed as the FineWeb-Edu ru
 
 Files: `fineweb_edu_conv4/`.
 
+## On the engine and the CLI, with the flagship's BEST (2026-11-29)
+
+The Rust engine now runs the conv (its last 3 q / k / v inputs per layer live in the state), and the CLI reads a prompt
+N times with `--reads N`. Both 1-read models were retrained with 25% few-shot maps on FineWeb-Edu at 20 bytes / param,
+with the same seed and recipe as above. One is the H-Net + conv from the table above. The other is the flagship's new
+BEST, plain GDN d96 x 4 + conv 4 (`--arch flagship --conv-size 4`). Recall is the W8A8 engine's; torch agreed to
+within 0.3 points everywhere.
+
+| model | bpb64 (engine) | reads | continuation bpb | recall 1 shot | recall 4 shots | recall, 32-byte prompts | recall all | prefill, 512 B prompt |
+|---|---|---|---|---|---|---|---|---|
+| **BEST: plain d96 x 4 + conv** (0.51M) | 2.117 | 1 | 2.0805 | 82% | 99% | 78% | 83.3% | 5.0 ms |
+| | | 2 | 2.0803 | **92%** | 100% | 84% | 86.5% | 9.4 ms |
+| | | 3 | 2.0805 | 94% | 100% | 85% | 87.1% | 14.0 ms |
+| H-Net + conv (0.74M) | 2.173 | 1 | 2.1298 | 88% | 98% | 83% | 85.0% | 4.0 ms |
+| | | 2 | 2.1300 | **98%** | 100% | 87% | 88.0% | 7.7 ms |
+| | | 3 | 2.1301 | 98% | 100% | 87% | 88.1% | 11.9 ms |
+
+- **The flagship's BEST learns the lookup too.** Plain d64 x 8 + conv had not learned it (11%), but plain d96 x 4 +
+  conv did, at 83% overall and 99% at 4 shots. A second read takes 1-shot recall from 82% to 92%, and a third read
+  to 94%. The H-Net result above reproduces on the engine: 88% to 98%.
+- **Text is unchanged by re-reading** (±0.0002 bpb), here and on the text-only checkpoints. BEST trained on text only
+  gets 2.0373 continuation bpb at 1, 2 and 3 reads. Text-only models never saw the maps and score 0% recall with
+  any number of reads, so re-reading only helps a lookup the model has already learned.
+- **The maps cost text quality at a fixed budget.** 25% of steps on maps moves BEST's bpb64 from 2.074 to 2.117.
+  The flagship's BEST stays text-only.
+- **Cost:** each extra read adds one prefill of the prompt, about 4.5 ms per 512 bytes for BEST on one core. Decode
+  speed and state size do not change.
+
+    lilbits best.w8a8.lbm --prompt "$PROMPT" --reads 2      # prompt 0x1E prompt, then generate
+
+Files: `engine_conv4/` (`*.mp.json` torch, `*.mp_engine.json` engine, train logs). Checkpoints and bundles are in the
+project files, under `flagship/{flag,hnet}_c4_p1.*`.
+
 ## Next, if this is worth another round
 
-- Engine support for conv_size 4, then re-train and bench the flagship with it (see above).
 - Loss on the re-read prompt with a small weight, or a 1-read / 2-read mix during training, so that the extra
   compute is not spent without signal.
 
@@ -168,4 +200,4 @@ Files: `*.mp.json` (torch eval), `*.mp_engine.json` (engine eval and prefill), `
     uv run python examples/19_multipass_prompt.py engine runs/19/*.pt runs/flagship/best_hnet_o64m96d3.pt
     uv run python examples/19_multipass_prompt.py table runs/19/*.pt
     # FineWeb-Edu rerun: add --corpus fineweb_edu to each train command (eval / engine read it from the checkpoint)
-    # short-conv runs: add --corpus fineweb_edu --conv-size 4 (torch eval only; `engine` skips them)
+    # short-conv runs: add --corpus fineweb_edu --conv-size 4; the flagship's BEST: --arch flagship --conv-size 4

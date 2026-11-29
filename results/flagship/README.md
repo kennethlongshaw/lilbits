@@ -149,10 +149,10 @@ All H-Nets use `align="start"`: the main network steps on a word's first byte, a
 
 - Speculative / multi-byte decoding: slower on CPU at this size (results/byte_patching.md).
 - LittleBit and looped depth: worse at matched quality (results/lean, results/looped_cache).
-- Reading the prompt 2-3 times (Just Read Twice): no gain with conv-free GDN blocks, which cannot learn the lookup.
-  With a width-4 short conv on q / k / v, the H-Net learns it, and 2 reads raise 1-shot recall from 89% to 98%. The
-  conv is now in the engine and in BEST (above). The 2-read prefill is not in the CLI yet
-  (results/multipass, example 19).
+- Reading the prompt twice (Just Read Twice) is in the CLI as `--reads N`. It does nothing for text (±0.0002 bpb).
+  For in-context lookup it matters. BEST retrained with 25% few-shot maps learns the lookup, and 2 reads raise its
+  1-shot recall from 82% to 92% at 2x the prefill (results/multipass, example 19). The text-only BEST has never seen
+  such tasks, so it gains nothing from re-reading.
 - Learned (H-Net router) and entropy patches: space patches were cheaper at equal loss (results/byte_patching.md).
 
 ## Next
@@ -161,4 +161,3 @@ All H-Nets use `align="start"`: the main network steps on a word's first byte, a
 - int4 / ternary QAT for the main network, which is most of the weights.
 - Test whether the H-Net's main network is data-starved: train it at 20 bytes per param of the main network's own
   steps (about 2x the bytes).
-- A `--reads 2` prefill flag in the CLI (Just Read Twice, now that the conv lets the model use it).
