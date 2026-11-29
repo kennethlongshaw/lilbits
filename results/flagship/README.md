@@ -63,6 +63,28 @@ Idle machine, all benches in one pass (median of 3 CLI processes). Raw export re
   the H-Net (the engine runs it 16 lanes at a time; a first scalar version cost +27%). Prefill is ~15% slower on plain.
 - 4 layers beat 8 at equal cost: d128 x 4 (1.985 at 0.021) vs d96 x 8 (1.956 at 0.026), roughly on one line.
 
+## Twice the data: 40 bytes / param (2026-11-29, FineWeb-Edu, no conv)
+
+This tests whether the 20 bytes / param rule starves the H-Net. Its main network holds most of the weights but steps
+only once per word. If that were the bottleneck, the H-Net should gain more from extra data than plain does. Each
+H-Net is paired with the plain model that decodes at the same speed. W8A8 engine bpb:
+
+| model | params | decode ms / B | 20 B/param | 40 B/param | gain |
+|---|---|---|---|---|---|
+| H-Net enc 1x64, main 4x96, dec 3x64 | 0.73M | 0.012 | 2.139 | 2.064 | −0.075 |
+| plain GDN d96 x 4 | 0.51M | 0.012 | 2.117 | **2.017** | **−0.100** |
+| H-Net enc 1x96, main 4x160, dec 3x96 | 1.88M | 0.024 | 1.957 | 1.901 | −0.056 |
+| plain GDN d96 x 8 | 0.99M | 0.026 | 1.956 | **1.888** | **−0.068** |
+
+- **The H-Net was not data-starved.** Plain gained more from the extra data at both sizes, so the gap at equal speed
+  widened, from 0.02 to 0.05 (small pair) and from 0.00 to 0.01 (large pair). The H-Net's weaker scaling per param
+  comes from the architecture at this size, not from the budget rule. The likeliest causes are the narrow byte decoder
+  and the fixed per-byte outer cost.
+- **Every model is still data-limited.** Doubling the data was worth 0.06 to 0.10 bpb, more than any architecture
+  change in this file. A model this small keeps improving well past 20 bytes / param. That is the cheapest lever
+  left: BEST at 40 B/param (d96 x 4, plus conv) would train in about 50 min on one core.
+- Single seed. Raw export results: `fineweb_edu_40bpp.json`.
+
 ## Mixed corpus round (2026-11-28): the H-Net was best
 
 **Space-patched H-Net of Gated DeltaNet blocks** (`models/space_hnet.py`), trained from scratch, W8A8, run by the
@@ -159,5 +181,4 @@ All H-Nets use `align="start"`: the main network steps on a word's first byte, a
 
 - Multi-thread decode for the H-Net path (the engine's lockstep threads only cover the plain stack).
 - int4 / ternary QAT for the main network, which is most of the weights.
-- Test whether the H-Net's main network is data-starved: train it at 20 bytes per param of the main network's own
-  steps (about 2x the bytes).
+- Train BEST at 40+ bytes / param (more data helped every model by 0.06-0.10 bpb).

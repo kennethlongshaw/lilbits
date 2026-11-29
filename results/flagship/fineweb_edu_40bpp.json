@@ -1,0 +1,26 @@
+{
+ "hnet_best": {
+  "ckpt": "/home/user/runs2x/hnet_best.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 843072,
+  "engine_bpb64": 2.0644680505382724
+ },
+ "hnet_o96m160d3": {
+  "ckpt": "/home/user/runs2x/hnet_o96m160d3.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 2061696,
+  "engine_bpb64": 1.901414784644097
+ },
+ "plain_d96": {
+  "ckpt": "/home/user/runs2x/plain_d96.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1113360,
+  "engine_bpb64": 1.8880402284820037
+ },
+ "plain_d96x4": {
+  "ckpt": "/home/user/runs2x/plain_d96x4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 582928,
+  "engine_bpb64": 2.0174250299022947
+ }
+}
