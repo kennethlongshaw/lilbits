@@ -56,7 +56,7 @@ Idle machine, all benches in one pass (median of 3 CLI processes). Raw export re
 - **The H-Net scales, but slower than plain per param.** H-Net 0.73M / 1.23M / 1.88M: 2.139 / 2.035 / 1.957. Plain
   0.51M / 0.99M / 1.73M: 2.117 / 1.956 / 1.860. **At equal decode cost they tie** (H-Net 1.88M 1.957 at 0.024 ms/B,
   plain d96 x 8 1.956 at 0.026), so the H-Net's 1.4x speed edge on the mixed corpus did not carry over.
-- Likely reasons (not ablated): the main network holds most of the weights but steps once per ~5.9 bytes, so at
+- Likely reasons (the first was tested and ruled out below, at 40 bytes / param): the main network holds most of the weights but steps once per ~5.9 bytes, so at
   20 bytes/param it sees only ~3-4 words per param; and the narrow byte decoder has to spell longer words from one main
   vector (5.9 bytes / patch here vs 5.4 on the mixed corpus). Dropping a decoder layer cost 0.04 bpb (1.998 vs 1.957).
 - **Conv 4 on q / k / v**: -0.043 bpb on plain d96 x 4, -0.015 on the H-Net. Decode cost: +6% plain, none measurable on
