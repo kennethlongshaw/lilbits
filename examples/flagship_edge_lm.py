@@ -4,15 +4,16 @@ lowest CPU and memory per byte at equal held-out bits per byte so far; results/f
 
 Candidates:
     plain   models/lean_lm.py without draft heads: d x layers Gated DeltaNet, 4 heads, fixed-size state
+            (--conv-size 4: a width-4 causal conv on q / k / v, its history kept in the decode state)
     hnet    models/space_hnet.py: narrow GDN encoder + decoder per byte, a wider GDN main network once per word
             (SpaceByte boundaries, no router)
 
-Data: lilbits.corpus, ~10 MB of English (tiny-shakespeare + NLTK gutenberg + webtext, last 5% of each doc held out).
-`train --corpus fineweb_edu` (or wiki40b) uses ~100 MB of FineWeb-Edu (or Wiki40B) instead, with its own held-out set;
-the checkpoint remembers the corpus, so eval and export score on the matching test split.
+Data: lilbits.corpus. BEST trains on ~100 MB of FineWeb-Edu (`--corpus fineweb_edu`, its own held-out set);
+`--corpus mixed` is the ~10 MB tiny-shakespeare + NLTK gutenberg + webtext mix (last 5% of each doc held out) and
+`wiki40b` is ~100 MB of Wiki40B. The checkpoint remembers the corpus, so eval and export score on its test split.
 
     uv run python examples/flagship_edge_lm.py train runs/flagship/best.pt            # BEST config
-    uv run python examples/flagship_edge_lm.py train runs/flagship/h.pt --arch hnet   # a candidate
+    uv run python examples/flagship_edge_lm.py train runs/flagship/h.pt --arch hnet   # best H-Net (conv from BEST)
     uv run python examples/flagship_edge_lm.py export runs/flagship/best.pt           # .w8a8.lbm + engine bpb
     uv run python examples/flagship_edge_lm.py bench runs/flagship/best.w8a8.lbm      # CLI: ms/B, CPU, RSS
     uv run python examples/flagship_edge_lm.py table runs/flagship/*.pt               # markdown table
@@ -46,9 +47,11 @@ CLI = ROOT / "rust" / "lilbits_fused" / "target" / "release" / "lilbits"
 
 # The current best configuration. This example is a living one: when an experiment beats it on CPU / memory per byte
 # at equal held-out bpb, update BEST and the table in results/flagship/README.md.
+# 2026-11-29, FineWeb-Edu: plain GDN d96 x 4 with a width-4 q/k/v conv (the H-Net's edge on the ~10 MB mixed corpus
+# did not carry over; its best, enc 1x64 / main 4x96 / dec 3x64, is in results/flagship/README.md).
 BEST = {
-    "arch": "hnet", "d_outer": 64, "d_main": 96, "heads": 4, "n_enc": 1, "n_main": 4, "n_dec": 3, "align": "start",
-    "max_patch": 16, "bytes_per_param": 20, "batch": 16, "seq": 256, "lr": 3e-3, "wd": 0.01, "fmt": "w8a8",
+    "arch": "plain", "d": 96, "layers": 4, "heads": 4, "conv_size": 4, "corpus": "fineweb_edu",
+    "bytes_per_param": 20, "batch": 16, "seq": 256, "lr": 3e-3, "wd": 0.01, "fmt": "w8a8",
 }  # fmt: skip
 
 
@@ -201,11 +204,12 @@ def cmd_eval(a) -> None:
 
 
 def describe(cfg: dict) -> str:
+    conv = f", conv {cfg['conv_size']}" if cfg.get("conv_size", 1) > 1 else ""
     if cfg["arch"] == "plain":
-        return f"plain GDN d{cfg['d']} x{cfg['layers']}, {cfg['heads']} heads"
+        return f"plain GDN d{cfg['d']} x{cfg['layers']}, {cfg['heads']} heads{conv}"
     return (
         f"space H-Net ({cfg['align']}) enc {cfg['n_enc']}x{cfg['d_outer']}, main {cfg['n_main']}x{cfg['d_main']}, "
-        f"dec {cfg['n_dec']}x{cfg['d_outer']}"
+        f"dec {cfg['n_dec']}x{cfg['d_outer']}{conv}"
     )
 
 
@@ -307,12 +311,12 @@ def main() -> None:
     t.add_argument("--d", type=int, default=200, help="plain: width")
     t.add_argument("--layers", type=int, default=8, help="plain: GDN layers")
     t.add_argument("--heads", type=int, default=4)
-    t.add_argument("--d-outer", type=int, default=128)
-    t.add_argument("--d-main", type=int, default=256)
-    t.add_argument("--n-enc", type=int, default=2)
-    t.add_argument("--n-main", type=int, default=6)
-    t.add_argument("--n-dec", type=int, default=2)
-    t.add_argument("--align", choices=["end", "start"], default="end")
+    t.add_argument("--d-outer", type=int, default=64)
+    t.add_argument("--d-main", type=int, default=96)
+    t.add_argument("--n-enc", type=int, default=1)
+    t.add_argument("--n-main", type=int, default=4)
+    t.add_argument("--n-dec", type=int, default=3)
+    t.add_argument("--align", choices=["end", "start"], default="start")
     t.add_argument("--max-patch", type=int, default=16)
     t.add_argument("--conv-size", type=int, default=1,
                    help="causal depthwise conv on GDN q/k/v (1: off); history is kept in decode state")  # fmt: skip

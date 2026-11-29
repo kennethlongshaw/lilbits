@@ -119,7 +119,7 @@ def _tiles(w: np.ndarray, fmt: str, cpad: int) -> dict:
 
 
 def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
-    """LeanLM (FP linears, any conv_size) -> flat dict of arrays for FusedLM (np.savez-able). Draft heads are dropped."""
+    """LeanLM (FP linears, any conv_size) -> flat dict of arrays for FusedLM (np.savez-able); drops draft heads."""
     if fmt not in FMT:
         raise ValueError(f"fmt must be one of {list(FMT)}")
     sd = {k: v.detach().float().cpu().numpy() for k, v in model.state_dict().items()}
@@ -141,7 +141,7 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     for l in range(L):
         g = lambda n, p=f"blocks.{l}.": sd[p + n]
         conv = lambda n, g=g: g(f"mixer.conv_{n}.conv.weight")[:, 0, :]  # (d, K)
-        fold = (lambda n: conv(n)) if K == 1 else (lambda n: 1.0)  # K = 1: the conv is a per-row scale
+        fold = conv if K == 1 else (lambda n: 1.0)  # K = 1: the conv is a per-row scale
         w_in = np.concatenate(
             [
                 g("mixer.q.weight") * fold("q"),
@@ -157,8 +157,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
         w_up = np.concatenate([g("mlp.gate.weight"), g("mlp.up.weight")]) * g("n2.weight")[None]
         put(f"l{l}.up", _tiles(w_up, fmt, dp))
         put(f"l{l}.down", _tiles(g("mlp.down.weight"), fmt, hp))
-        if K > 1:  # causal depthwise conv taps for q, k, v (3d x K), applied in the engine before SiLU
-            out[f"l{l}.conv"] = np.concatenate([conv("q"), conv("k"), conv("v")]).astype(np.float32)
+        if K > 1:  # causal depthwise conv taps, tap-major (K x 3d, q|k|v), applied in the engine before SiLU
+            out[f"l{l}.conv"] = np.ascontiguousarray(np.concatenate([conv("q"), conv("k"), conv("v")]).T, np.float32)
         out[f"l{l}.negA"] = -np.exp(g("mixer.A_log")).astype(np.float32)
         out[f"l{l}.dt_bias"] = g("mixer.dt_bias").astype(np.float32)
     return out
@@ -189,7 +189,7 @@ class _Layer(C.Structure):
         ("down", _Mat),
         ("negA", C.c_void_p),
         ("dt_bias", C.c_void_p),
-        ("conv", C.c_void_p),  # conv_k > 1: 3d x conv_k taps for q, k, v (else NULL)
+        ("conv", C.c_void_p),  # conv_k > 1: conv_k x 3d taps, tap-major, q|k|v (else NULL)
     ]
 
 

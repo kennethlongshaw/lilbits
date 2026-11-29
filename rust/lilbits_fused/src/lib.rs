@@ -1,4 +1,4 @@
-//! Fused CPU inference for lilbits' LeanLM (GDN byte LM with FP block linears, conv_size = 1).
+//! Fused CPU inference for lilbits' LeanLM (GDN byte LM with FP block linears, any conv_size).
 //!
 //! Loaded by `lilbits.inference.fused` through a C ABI (`forward`, `generate`, `work_floats`, `set_simd`; it
 //! replaced the original C kernel with the same ABI and weight layouts), on arrays written by
@@ -53,7 +53,7 @@ pub struct Layer {
     down: Mat,
     neg_a: *const f32,
     dt_bias: *const f32,
-    /// conv_k > 1: q/k/v causal depthwise conv taps, 3d x conv_k (else NULL)
+    /// conv_k > 1: q/k/v causal depthwise conv taps, conv_k x 3d, tap-major (else NULL)
     conv: *const f32,
 }
 
@@ -105,7 +105,7 @@ pub struct LayerV<'a> {
     pub down: MatV<'a>,
     pub neg_a: &'a [f32],
     pub dt_bias: &'a [f32],
-    /// 3d x ck conv taps (empty when ck = 1)
+    /// ck x 3d conv taps, tap-major (empty when ck = 1)
     pub conv: &'a [f32],
 }
 
@@ -206,22 +206,42 @@ pub fn state_len(m: &ModelV) -> usize {
 }
 
 /// Causal depthwise conv over bt rows of q|k|v (row stride ld, 3d channels), in place, carrying the last ck - 1
-/// inputs in `hist` ([ck - 1][3d], oldest first): y_t[c] = sum_j w[c][j] x_{t - ck + 1 + j}[c] (ShortConv).
-fn conv_qkv(p: &mut [f32], ld: usize, bt: usize, n: usize, w: &[f32], ck: usize, hist: &mut [f32]) {
-    let mut y = vec![0f32; n];
+/// inputs in `hist` ([ck - 1][3d], oldest first): y_t[c] = sum_j w[j][c] x_{t - ck + 1 + j}[c] (ShortConv).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn conv_qkv<S: Simd>(simd: S, p: &mut [f32], ld: usize, bt: usize, n: usize, w: &[f32], ck: usize, hist: &mut [f32]) {
+    // w is tap-major (ck x n): tap ck - 1 multiplies the current input, tap j < ck - 1 the input ck - 1 - j steps
+    // back. hist holds the last ck - 1 inputs, oldest first. 16 channels at a time, scalar tail.
+    let (wh, wx) = w[..ck * n].split_at((ck - 1) * n);
+    let h = &mut hist[..(ck - 1) * n];
+    let n16 = n / 16 * 16;
     for t in 0..bt {
         let x = &mut p[t * ld..t * ld + n];
-        for c in 0..n {
-            let wc = &w[c * ck..(c + 1) * ck];
-            let mut acc = wc[ck - 1] * x[c];
+        for c in (0..n16).step_by(16) {
+            let xc = f32x16::from_slice(simd, &x[c..c + 16]);
+            let mut acc = f32x16::from_slice(simd, &wx[c..c + 16]) * xc;
             for j in 0..ck - 1 {
-                acc += wc[j] * hist[j * n + c];
+                let o = j * n + c;
+                acc = f32x16::from_slice(simd, &wh[o..o + 16]).mul_add(f32x16::from_slice(simd, &h[o..o + 16]), acc);
             }
-            y[c] = acc;
+            for j in 0..ck - 2 {
+                h.copy_within((j + 1) * n + c..(j + 1) * n + c + 16, j * n + c);
+            }
+            xc.store_slice(&mut h[(ck - 2) * n + c..(ck - 2) * n + c + 16]);
+            acc.store_slice(&mut x[c..c + 16]);
         }
-        hist.copy_within(n.., 0);
-        hist[(ck - 2) * n..].copy_from_slice(x);
-        x.copy_from_slice(&y);
+        for c in n16..n {
+            let xc = x[c];
+            let mut acc = wx[c] * xc;
+            for j in 0..ck - 1 {
+                acc = wh[j * n + c].mul_add(h[j * n + c], acc);
+            }
+            for j in 0..ck - 2 {
+                h[j * n + c] = h[(j + 1) * n + c];
+            }
+            h[(ck - 2) * n + c] = xc;
+            x[c] = acc;
+        }
     }
 }
 
@@ -676,7 +696,11 @@ fn stack_impl<S: Simd>(
             nth,
         );
         if m.ck > 1 {
-            conv_qkv(pb, rin, bt, 3 * d, ly.conv, m.ck, &mut conv_hist[l * nh..(l + 1) * nh]);
+            let hl = &mut conv_hist[l * nh..(l + 1) * nh];
+            simd.vectorize(
+                #[inline(always)]
+                || conv_qkv(simd, pb, rin, bt, 3 * d, ly.conv, m.ck, hl),
+            );
         }
         for t in 0..bt {
             silu_inplace(simd, &mut pb[t * rin..t * rin + 3 * d]);

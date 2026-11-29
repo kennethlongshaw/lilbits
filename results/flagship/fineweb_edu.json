@@ -1,0 +1,74 @@
+{
+ "hnet_best": {
+  "ckpt": "/home/user/runsfw/hnet_best.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 843072,
+  "engine_bpb64": 2.1389437593895866
+ },
+ "hnet_best_conv4": {
+  "ckpt": "/home/user/runsfw/hnet_best_conv4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 874048,
+  "engine_bpb64": 2.124468215345082
+ },
+ "hnet_o80m128d3": {
+  "ckpt": "/home/user/runsfw/hnet_o80m128d3.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1460352,
+  "engine_bpb64": 2.0349374542066236
+ },
+ "hnet_o96m160d2": {
+  "ckpt": "/home/user/runsfw/hnet_o96m160d2.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1929024,
+  "engine_bpb64": 1.9980587487396009
+ },
+ "hnet_o96m160d3": {
+  "ckpt": "/home/user/runsfw/hnet_o96m160d3.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 2061696,
+  "engine_bpb64": 1.95703012272747
+ },
+ "plain_d128": {
+  "ckpt": "/home/user/runsfw/plain_d128.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1906000,
+  "engine_bpb64": 1.860490041934577
+ },
+ "plain_d128x4": {
+  "ckpt": "/home/user/runsfw/plain_d128x4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 987400,
+  "engine_bpb64": 1.9849828776115908
+ },
+ "plain_d160x4": {
+  "ckpt": "/home/user/runsfw/plain_d160x4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1519952,
+  "engine_bpb64": 1.90426346792255
+ },
+ "plain_d64": {
+  "ckpt": "/home/user/runsfw/plain_d64.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 550152,
+  "engine_bpb64": 2.132149106578921
+ },
+ "plain_d96": {
+  "ckpt": "/home/user/runsfw/plain_d96.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 1113352,
+  "engine_bpb64": 1.9555463281097745
+ },
+ "plain_d96x4": {
+  "ckpt": "/home/user/runsfw/plain_d96x4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 582920,
+  "engine_bpb64": 2.116510113428346
+ },
+ "plain_d96x4_conv4": {
+  "ckpt": "/home/user/runsfw/plain_d96x4_conv4.pt",
+  "fmt": "w8a8",
+  "bundle_bytes": 601488,
+  "engine_bpb64": 2.0743751017948555
+ }
+}

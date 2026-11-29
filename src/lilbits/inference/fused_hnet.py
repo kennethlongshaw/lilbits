@@ -28,7 +28,7 @@ def _stack(sd: dict, prefix: str, n: int, d: int, H: int, fmt: str, out: dict, n
     for l in range(n):
         g = lambda k, p=f"{prefix}{l}.": sd[p + k]
         conv = lambda k, g=g: g(f"mixer.conv_{k}.conv.weight")[:, 0, :]  # (d, K)
-        fold = (lambda k: conv(k)) if K == 1 else (lambda k: 1.0)  # K = 1: the conv is a per-row scale
+        fold = conv if K == 1 else (lambda k: 1.0)  # K = 1: the conv is a per-row scale
         w_in = np.concatenate(
             [
                 g("mixer.q.weight") * fold("q"),
@@ -45,7 +45,8 @@ def _stack(sd: dict, prefix: str, n: int, d: int, H: int, fmt: str, out: dict, n
         put("up", _tiles(np.concatenate([g("mlp.gate.weight"), g("mlp.up.weight")]) * g("n2.weight")[None], fmt, dp))
         put("down", _tiles(g("mlp.down.weight"), fmt, hp))
         if K > 1:
-            out[f"{name}.l{l}.conv"] = np.concatenate([conv("q"), conv("k"), conv("v")]).astype(np.float32)
+            taps = np.concatenate([conv("q"), conv("k"), conv("v")]).T  # tap-major (K x 3d)
+            out[f"{name}.l{l}.conv"] = np.ascontiguousarray(taps, np.float32)
         out[f"{name}.l{l}.negA"] = -np.exp(g("mixer.A_log")).astype(np.float32)
         out[f"{name}.l{l}.dt_bias"] = g("mixer.dt_bias").astype(np.float32)
     out[f"{name}.meta"] = np.array([d, dp, H, d // H, hid, hp, n, 256, FMT[fmt], K], np.int64)
