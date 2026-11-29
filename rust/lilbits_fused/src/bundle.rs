@@ -142,6 +142,7 @@ fn stack(b: &Bundle, p: &str, with_io: bool) -> Result<(Model, Vec<Layer>), Stri
     let (d, dp, h, dh, hid, hp, l, v, fmt) = (
         meta[0], meta[1], meta[2], meta[3], meta[4], meta[5], meta[6], meta[7], meta[8],
     );
+    let ck = meta.get(9).copied().unwrap_or(1).max(1);
     let mut layers = Vec::with_capacity(l as usize);
     for i in 0..l {
         let q = format!("{pre}l{i}");
@@ -152,6 +153,11 @@ fn stack(b: &Bundle, p: &str, with_io: bool) -> Result<(Model, Vec<Layer>), Stri
             down: b.mat(&format!("{q}.down"), d, hid, hp, fmt)?,
             neg_a: b.ptr(&format!("{q}.negA"))? as *const f32,
             dt_bias: b.ptr(&format!("{q}.dt_bias"))? as *const f32,
+            conv: if ck > 1 {
+                b.ptr(&format!("{q}.conv"))? as *const f32
+            } else {
+                core::ptr::null()
+            },
         });
     }
     let emb_fmt = if fmt == 4 { 2 } else { fmt }; // embedding lookups read int8 rows
@@ -173,6 +179,7 @@ fn stack(b: &Bundle, p: &str, with_io: bool) -> Result<(Model, Vec<Layer>), Stri
         emb,
         head,
         layers: layers.as_ptr(),
+        conv_k: ck as i32,
     };
     Ok((m, layers))
 }
@@ -215,7 +222,7 @@ impl Session {
             let (m, layers) = stack(b, "", true)?;
             let m = Box::new(m);
             let nw = unsafe { work_floats(&*m, block) } as usize;
-            let ns = (m.l * m.h * m.dh * m.dh) as usize;
+            let ns = state_len(&unsafe { view_model(&m) });
             Ok(Session {
                 state: vec![0.0; ns],
                 zd: Vec::new(),

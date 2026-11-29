@@ -123,3 +123,52 @@ def test_cli_greedy_matches_python(tmp_path, kind):
         check=True,
     ).stdout
     assert out == prompt.encode() + ref + b"\n"
+
+
+def _greedy_full(m, prompt: torch.Tensor, n: int) -> list[int]:
+    """Greedy by re-running the full sequence (conv_size > 1 torch models carry no conv state between calls)."""
+    x = prompt.clone()
+    out = []
+    with torch.no_grad():
+        for _ in range(n):
+            lg = m(x)[0][0, -1]
+            out.append(int(lg.argmax()))
+            x = torch.cat([x, torch.tensor([[out[-1]]])], 1)
+    return out
+
+
+@pytest.mark.parametrize("kind", ["hnet", "plain"])
+def test_conv4_engine_matches_torch(kind, tmp_path):
+    torch.manual_seed(0)
+    if kind == "hnet":
+        m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2,
+                                      n_dec=2, align="start", max_patch=8, conv_size=4)).eval()  # fmt: skip
+        exp, cls = fused_hnet.export, fused_hnet.FusedHNet
+    else:
+        m = LeanLM(64, 4, 3, lambda i, o: nn.Linear(i, o, bias=False), n_draft=0, conv_size=4).eval()
+        exp, cls = fused.export, fused.FusedLM
+    with torch.no_grad():
+        for n, p in m.named_parameters():
+            if "conv" in n:
+                p.copy_(torch.randn_like(p) * 0.5)
+    x = toks()
+    with torch.no_grad():
+        ref = m(x)[0][0].numpy()
+    arr = exp(m, "f32")
+    lm = cls(arr, block=16)
+    assert np.abs(lm.logits_all(x[0].numpy()) - ref).max() < 1e-4
+    lm.reset()  # the conv history carries over a split prefill (and blocks of 16)
+    lm.prefill(x[0, :37].numpy())
+    assert np.abs(lm.logits_all(x[0, 37:].numpy()) - ref[37:]).max() < 1e-4
+    lm.reset()
+    lm.prefill(x[0, :40].numpy())
+    assert lm.generate(12) == _greedy_full(m, x[:, :40], 12)
+    if BIN.exists():
+        bundle.write(tmp_path / "m.lbm", exp(m, "w8a8"))
+        lw = cls(exp(m, "w8a8"))
+        prompt = "It was a dark and stormy night; "
+        lw.prefill(list(prompt.encode()))
+        ref_b = bytes(lw.generate(30))
+        out = subprocess.run([str(BIN), str(tmp_path / "m.lbm"), "--prompt", prompt, "-n", "30", "--temperature", "0"],
+                             capture_output=True, check=True).stdout  # fmt: skip
+        assert out == prompt.encode() + ref_b + b"\n"

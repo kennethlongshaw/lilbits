@@ -64,25 +64,10 @@ pub struct HModelV<'a> {
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
 unsafe fn view_stack<'a>(m: &'a Model, emb: MatV<'a>, head: MatV<'a>) -> ModelV<'a> {
-    let (h, l) = (m.h as usize, m.l as usize);
-    let layers = unsafe { core::slice::from_raw_parts(m.layers, l) };
-    let layers = layers
-        .iter()
-        .map(|ly| unsafe {
-            LayerV {
-                inp: view_mat(&ly.in_),
-                o: view_mat(&ly.o),
-                up: view_mat(&ly.up),
-                down: view_mat(&ly.down),
-                neg_a: core::slice::from_raw_parts(ly.neg_a, h),
-                dt_bias: core::slice::from_raw_parts(ly.dt_bias, h),
-            }
-        })
-        .collect();
     ModelV {
         d: m.d as usize,
         dp: m.dpad as usize,
-        h,
+        h: m.h as usize,
         dh: m.dh as usize,
         hid: m.hid as usize,
         hp: m.hpad as usize,
@@ -90,7 +75,8 @@ unsafe fn view_stack<'a>(m: &'a Model, emb: MatV<'a>, head: MatV<'a>) -> ModelV<
         eps: m.eps,
         emb,
         head,
-        layers,
+        layers: unsafe { view_layers(m) },
+        ck: m.conv_k.max(1) as usize,
     }
 }
 
@@ -107,10 +93,6 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         align: m.align,
         max_patch: m.max_patch.max(0) as usize,
     }
-}
-
-fn state_len(m: &ModelV) -> usize {
-    m.layers.len() * m.h * m.dh * m.dh
 }
 
 pub fn hnet_state_len(m: &HModelV) -> usize {

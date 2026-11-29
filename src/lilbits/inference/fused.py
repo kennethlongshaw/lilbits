@@ -1,6 +1,7 @@
 """Fused CPU runtime for LeanLM with FP block linears (the Example 14 `fp16_size` / `fp16_width` models).
 
-`export(model, fmt)` folds every RMSNorm gain, the kernel-1 "conv" scales and the GDN o_norm gain into the weights,
+`export(model, fmt)` folds every RMSNorm gain, the kernel-1 "conv" scales and the GDN o_norm gain into the weights
+(conv_size > 1: the q/k/v conv taps are exported as they are and run in the engine, with their history in the state),
 merges q/k/v/gate/a/b into one matrix and SwiGLU gate/up into one, pads to multiples of 32 and packs them tile-major
 for the Rust engine in `rust/lilbits_fused` (SIMD through fearless_simd, runtime dispatch). A layer is then 4 matmuls
 plus the gated delta rule, and decode is a native loop with no Python or op dispatch per byte (the main cost of
@@ -118,17 +119,18 @@ def _tiles(w: np.ndarray, fmt: str, cpad: int) -> dict:
 
 
 def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
-    """LeanLM (FP linears, conv_size=1) -> flat dict of arrays for FusedLM (np.savez-able). Draft heads are dropped."""
+    """LeanLM (FP linears, any conv_size) -> flat dict of arrays for FusedLM (np.savez-able). Draft heads are dropped."""
     if fmt not in FMT:
         raise ValueError(f"fmt must be one of {list(FMT)}")
     sd = {k: v.detach().float().cpu().numpy() for k, v in model.state_dict().items()}
     mix = model.blocks[0].mixer
     d, L, H = model.embed.embedding_dim, len(model.blocks), mix.n_heads
-    if any(blk.mixer.conv_q.kernel != 1 for blk in model.blocks):
-        raise ValueError("fused runtime supports conv_size=1 GDN blocks only")
+    K = mix.conv_q.kernel
+    if any(blk.mixer.conv_q.kernel != K for blk in model.blocks):
+        raise ValueError("every GDN block needs the same conv_size")
     hid = sd["blocks.0.mlp.gate.weight"].shape[0]
     dp, hp = _up32(d), _up32(hid)
-    out = {"meta": np.array([d, dp, H, d // H, hid, hp, L, 256, FMT[fmt]], np.int64)}
+    out = {"meta": np.array([d, dp, H, d // H, hid, hp, L, 256, FMT[fmt], K], np.int64)}
 
     def put(name: str, parts: dict):
         out.update({f"{name}.{k}": v for k, v in parts.items()})
@@ -138,12 +140,13 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     put("head", _tiles(E * sd["norm.weight"][None], fmt, dp))
     for l in range(L):
         g = lambda n, p=f"blocks.{l}.": sd[p + n]
-        conv = lambda n, g=g: g(f"mixer.conv_{n}.conv.weight")[:, 0, :]
+        conv = lambda n, g=g: g(f"mixer.conv_{n}.conv.weight")[:, 0, :]  # (d, K)
+        fold = (lambda n: conv(n)) if K == 1 else (lambda n: 1.0)  # K = 1: the conv is a per-row scale
         w_in = np.concatenate(
             [
-                g("mixer.q.weight") * conv("q"),
-                g("mixer.k.weight") * conv("k"),
-                g("mixer.v.weight") * conv("v"),
+                g("mixer.q.weight") * fold("q"),
+                g("mixer.k.weight") * fold("k"),
+                g("mixer.v.weight") * fold("v"),
                 g("mixer.gate.weight"),
                 g("mixer.a.weight"),
                 g("mixer.b.weight"),
@@ -154,6 +157,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
         w_up = np.concatenate([g("mlp.gate.weight"), g("mlp.up.weight")]) * g("n2.weight")[None]
         put(f"l{l}.up", _tiles(w_up, fmt, dp))
         put(f"l{l}.down", _tiles(g("mlp.down.weight"), fmt, hp))
+        if K > 1:  # causal depthwise conv taps for q, k, v (3d x K), applied in the engine before SiLU
+            out[f"l{l}.conv"] = np.concatenate([conv("q"), conv("k"), conv("v")]).astype(np.float32)
         out[f"l{l}.negA"] = -np.exp(g("mixer.A_log")).astype(np.float32)
         out[f"l{l}.dt_bias"] = g("mixer.dt_bias").astype(np.float32)
     return out
@@ -177,7 +182,15 @@ class _Mat(C.Structure):
 
 
 class _Layer(C.Structure):
-    _fields_ = [("in_", _Mat), ("o", _Mat), ("up", _Mat), ("down", _Mat), ("negA", C.c_void_p), ("dt_bias", C.c_void_p)]
+    _fields_ = [
+        ("in_", _Mat),
+        ("o", _Mat),
+        ("up", _Mat),
+        ("down", _Mat),
+        ("negA", C.c_void_p),
+        ("dt_bias", C.c_void_p),
+        ("conv", C.c_void_p),  # conv_k > 1: 3d x conv_k taps for q, k, v (else NULL)
+    ]
 
 
 class _Model(C.Structure):
@@ -186,6 +199,7 @@ class _Model(C.Structure):
         ("emb", _Mat),
         ("head", _Mat),
         ("layers", C.POINTER(_Layer)),
+        ("conv_k", C.c_int),  # q/k/v conv width (0 or 1: none, folded into the weights)
     ]
 
 
@@ -284,13 +298,20 @@ def cpu_supported(fmt: str = "w8a8") -> bool:
     return need <= set(flags)
 
 
+def state_floats(L: int, H: int, D: int, d: int, K: int = 1) -> int:
+    """Engine state of one GDN stack: L x H x D x D delta-rule states, then L x (K - 1) x 3d q/k/v conv inputs."""
+    return L * H * D * D + L * max(K - 1, 0) * 3 * d
+
+
 class FusedLM:
     """Batch-1 inference on an `export`ed model. State lives in self.S; prefill/step/generate continue from it."""
 
     def __init__(self, arrays: dict[str, np.ndarray], block: int = 64, threads: int = 1):
         self.lib = load_kernel()
         self.arr = {k: np.ascontiguousarray(v) for k, v in arrays.items()}  # the C structs point into these
-        d, dp, H, D, hid, hp, L, V, fmt = (int(x) for x in self.arr["meta"])
+        meta = [int(x) for x in self.arr["meta"]]
+        d, dp, H, D, hid, hp, L, V, fmt = meta[:9]
+        K = meta[9] if len(meta) > 9 else 1
         self.fmt = next(k for k, v in FMT.items() if v == fmt)
 
         def mat(name: str, rows: int, cols: int, cpad: int, f: int = fmt) -> _Mat:
@@ -309,6 +330,7 @@ class FusedLM:
                 mat(f"l{l}.down", d, hid, hp),
                 self.arr[f"l{l}.negA"].ctypes.data,
                 self.arr[f"l{l}.dt_bias"].ctypes.data,
+                self.arr[f"l{l}.conv"].ctypes.data if K > 1 else None,
             )
         emb_fmt = FMT["i8"] if self.fmt == "w8a8" else fmt  # lookups read int8 rows
         self.m = _Model(
@@ -324,10 +346,11 @@ class FusedLM:
             mat("emb", V, d, dp, emb_fmt),
             mat("head", V, d, dp),
             self._layers,
+            K,
         )
         self.block, self.threads = block, threads
         self.work = np.zeros(self.lib.work_floats(C.byref(self.m), block), np.float32)
-        self.S = np.zeros(L * H * D * D, np.float32)
+        self.S = np.zeros(state_floats(L, H, D, d, K), np.float32)  # GDN states, then the conv histories
         self.logits = np.zeros(V, np.float32)
 
     def weight_bytes(self) -> int:

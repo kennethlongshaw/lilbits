@@ -28,12 +28,22 @@ from lilbits.models.decision import StatefulBlock, clone_states
 
 class LeanLM(nn.Module):
     def __init__(
-        self, d: int, n_heads: int, n_layers: int, linear, n_draft: int = 3, draft_rank: int = 32, vocab: int = 256
+        self,
+        d: int,
+        n_heads: int,
+        n_layers: int,
+        linear,
+        n_draft: int = 3,
+        draft_rank: int = 32,
+        vocab: int = 256,
+        conv_size: int = 1,
     ):
         super().__init__()
         self.embed = nn.Embedding(vocab, d)
         nn.init.normal_(self.embed.weight, std=0.02)
-        self.blocks = nn.ModuleList(StatefulBlock(d, n_heads, linear, "gdn") for _ in range(n_layers))
+        self.blocks = nn.ModuleList(
+            StatefulBlock(d, n_heads, linear, "gdn", conv_size=conv_size) for _ in range(n_layers)
+        )
         self.norm = nn.RMSNorm(d)
         # grad_ckpt: recompute each block in backward. LittleBit training keeps sign and scaled-factor copies of
         # every latent per forward (memory ~ latents, not batch); checkpointing keeps one block's copies alive.

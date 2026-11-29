@@ -53,6 +53,8 @@ pub struct Layer {
     down: Mat,
     neg_a: *const f32,
     dt_bias: *const f32,
+    /// conv_k > 1: q/k/v causal depthwise conv taps, 3d x conv_k (else NULL)
+    conv: *const f32,
 }
 
 #[repr(C)]
@@ -69,6 +71,8 @@ pub struct Model {
     emb: Mat,
     head: Mat,
     layers: *const Layer,
+    /// q/k/v conv width; 0 or 1 = none (folded into the weights by the export)
+    conv_k: i32,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -101,6 +105,8 @@ pub struct LayerV<'a> {
     pub down: MatV<'a>,
     pub neg_a: &'a [f32],
     pub dt_bias: &'a [f32],
+    /// 3d x ck conv taps (empty when ck = 1)
+    pub conv: &'a [f32],
 }
 
 pub struct ModelV<'a> {
@@ -115,6 +121,8 @@ pub struct ModelV<'a> {
     pub emb: MatV<'a>,
     pub head: MatV<'a>,
     pub layers: Vec<LayerV<'a>>,
+    /// q/k/v conv width (>= 1)
+    pub ck: usize,
 }
 
 /// # Safety
@@ -149,20 +157,8 @@ unsafe fn view_mat<'a>(m: &Mat) -> MatV<'a> {
 /// `m` must be a model whose pointers come from `lilbits.inference.fused` (arrays alive for 'a).
 unsafe fn view_model<'a>(m: &'a Model) -> ModelV<'a> {
     let (h, l) = (m.h as usize, m.l as usize);
-    let layers = unsafe { core::slice::from_raw_parts(m.layers, l) };
-    let layers = layers
-        .iter()
-        .map(|ly| unsafe {
-            LayerV {
-                inp: view_mat(&ly.in_),
-                o: view_mat(&ly.o),
-                up: view_mat(&ly.up),
-                down: view_mat(&ly.down),
-                neg_a: core::slice::from_raw_parts(ly.neg_a, h),
-                dt_bias: core::slice::from_raw_parts(ly.dt_bias, h),
-            }
-        })
-        .collect();
+    let layers = unsafe { view_layers(m) };
+    let _ = (h, l);
     ModelV {
         d: m.d as usize,
         dp: m.dpad as usize,
@@ -175,6 +171,57 @@ unsafe fn view_model<'a>(m: &'a Model) -> ModelV<'a> {
         emb: unsafe { view_mat(&m.emb) },
         head: unsafe { view_mat(&m.head) },
         layers,
+        ck: m.conv_k.max(1) as usize,
+    }
+}
+
+/// # Safety
+/// As `view_model` (only the layers are read).
+unsafe fn view_layers<'a>(m: &'a Model) -> Vec<LayerV<'a>> {
+    let (h, l, ck, d) = (m.h as usize, m.l as usize, m.conv_k.max(1) as usize, m.d as usize);
+    let layers = unsafe { core::slice::from_raw_parts(m.layers, l) };
+    layers
+        .iter()
+        .map(|ly| unsafe {
+            LayerV {
+                inp: view_mat(&ly.in_),
+                o: view_mat(&ly.o),
+                up: view_mat(&ly.up),
+                down: view_mat(&ly.down),
+                neg_a: core::slice::from_raw_parts(ly.neg_a, h),
+                dt_bias: core::slice::from_raw_parts(ly.dt_bias, h),
+                conv: if ck > 1 {
+                    core::slice::from_raw_parts(ly.conv, 3 * d * ck)
+                } else {
+                    &[][..]
+                },
+            }
+        })
+        .collect()
+}
+
+/// State floats of one stack: L x H x D x D delta-rule states, then L x (ck - 1) x 3d conv input history.
+pub fn state_len(m: &ModelV) -> usize {
+    m.layers.len() * (m.h * m.dh * m.dh + (m.ck - 1) * 3 * m.d)
+}
+
+/// Causal depthwise conv over bt rows of q|k|v (row stride ld, 3d channels), in place, carrying the last ck - 1
+/// inputs in `hist` ([ck - 1][3d], oldest first): y_t[c] = sum_j w[c][j] x_{t - ck + 1 + j}[c] (ShortConv).
+fn conv_qkv(p: &mut [f32], ld: usize, bt: usize, n: usize, w: &[f32], ck: usize, hist: &mut [f32]) {
+    let mut y = vec![0f32; n];
+    for t in 0..bt {
+        let x = &mut p[t * ld..t * ld + n];
+        for c in 0..n {
+            let wc = &w[c * ck..(c + 1) * ck];
+            let mut acc = wc[ck - 1] * x[c];
+            for j in 0..ck - 1 {
+                acc += wc[j] * hist[j * n + c];
+            }
+            y[c] = acc;
+        }
+        hist.copy_within(n.., 0);
+        hist[(ck - 2) * n..].copy_from_slice(x);
+        x.copy_from_slice(&y);
     }
 }
 
@@ -607,8 +654,10 @@ fn stack_impl<S: Simd>(
     let (mb, _) = rest.split_at_mut(bt_max * hp);
     let qs = 1.0 / (dh as f32).sqrt();
     let mut scratch = vec![0f32; 3 * dh];
+    let (gdn_state, conv_hist) = state.split_at_mut(m.layers.len() * h * dh * dh);
+    let nh = (m.ck - 1) * 3 * d;
     for (l, ly) in m.layers.iter().enumerate() {
-        let sl = &mut state[l * h * dh * dh..(l + 1) * h * dh * dh];
+        let sl = &mut gdn_state[l * h * dh * dh..(l + 1) * h * dh * dh];
         for t in 0..bt {
             rms(&xb[t * dp..(t + 1) * dp], &mut nb[t * dp..(t + 1) * dp], d, m.eps);
         }
@@ -626,6 +675,9 @@ fn stack_impl<S: Simd>(
             false,
             nth,
         );
+        if m.ck > 1 {
+            conv_qkv(pb, rin, bt, 3 * d, ly.conv, m.ck, &mut conv_hist[l * nh..(l + 1) * nh]);
+        }
         for t in 0..bt {
             silu_inplace(simd, &mut pb[t * rin..t * rin + 3 * d]);
         }
@@ -1010,7 +1062,7 @@ pub unsafe extern "C" fn forward(
 ) {
     let mv = unsafe { view_model(&*m) };
     let (t, bt) = (t.max(0) as usize, bt.max(1) as usize);
-    let ns = mv.layers.len() * mv.h * mv.dh * mv.dh;
+    let ns = state_len(&mv);
     let nl = if all_logits != 0 { t * mv.vocab } else { mv.vocab };
     let nw = work_len(&mv, bt);
     let r = unsafe {
@@ -1041,7 +1093,7 @@ pub unsafe extern "C" fn generate(
     nth: i32,
 ) {
     let mv = unsafe { view_model(&*m) };
-    let ns = mv.layers.len() * mv.h * mv.dh * mv.dh;
+    let ns = state_len(&mv);
     let nw = work_len(&mv, 1);
     let (state, logits, work, out) = unsafe {
         (
@@ -1052,7 +1104,8 @@ pub unsafe extern "C" fn generate(
         )
     };
     let level = isa::level(isa::current());
-    if nth > 1 {
+    if nth > 1 && mv.ck == 1 {
+        // (the lockstep path has no q/k/v conv; conv models decode through the forward below)
         let nth = nth as usize;
         dispatch!(level, simd => generate_lockstep(simd, &mv, first, out, state, logits, work, nth));
         return;
@@ -1198,6 +1251,7 @@ mod tests {
                     down: Mat { ..e.m },
                     neg_a: neg_a.as_ptr(),
                     dt_bias: dtb.as_ptr(),
+                    conv: core::ptr::null(),
                 })
                 .collect();
             let model = Model {
@@ -1213,6 +1267,7 @@ mod tests {
                 emb: Mat { ..emb.m },
                 head: Mat { ..head.m },
                 layers: layers.as_ptr(),
+                conv_k: 1,
             };
             let toks: Vec<i32> = (0..21).map(|_| (rng.next() % 256) as i32).collect();
             let run = |nth: i32| {

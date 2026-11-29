@@ -43,6 +43,7 @@ class SpaceHNetConfig:
     n_dec: int = 2
     align: str = "end"  # end | start
     max_patch: int = 16
+    conv_size: int = 1  # causal depthwise conv width on every GDN block's q / k / v (1: a per-channel scale)
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -61,8 +62,9 @@ def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) 
     return cap_patches(b, max_patch)
 
 
-def _gdn_stack(n: int, d: int, heads: int) -> nn.ModuleList:
-    return nn.ModuleList(StatefulBlock(d, heads, lambda i, o: nn.Linear(i, o, bias=False), "gdn") for _ in range(n))
+def _gdn_stack(n: int, d: int, heads: int, conv_size: int = 1) -> nn.ModuleList:
+    lin = lambda i, o: nn.Linear(i, o, bias=False)
+    return nn.ModuleList(StatefulBlock(d, heads, lin, "gdn", conv_size=conv_size) for _ in range(n))
 
 
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
@@ -81,14 +83,14 @@ class SpaceHNet(nn.Module):
         do, dm = cfg.d_outer, cfg.d_main
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
-        self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer)
+        self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer, cfg.conv_size)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
-        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main)
+        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size)
         self.n_down = nn.RMSNorm(dm)
         self.down = nn.Linear(dm, do, bias=False)
         self.residual = nn.Linear(do, do, bias=False)
-        self.decoder = _gdn_stack(cfg.n_dec, do, cfg.heads_outer)
+        self.decoder = _gdn_stack(cfg.n_dec, do, cfg.heads_outer, cfg.conv_size)
         self.norm = nn.RMSNorm(do)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
@@ -139,6 +141,8 @@ class SpaceHNetStream:
     boundaries, decided from the bytes seen so far (the same rule as training)."""
 
     def __init__(self, model: SpaceHNet):
+        if model.cfg.conv_size > 1:
+            raise ValueError("SpaceHNetStream carries no conv history: use conv_size=1, or the Rust engine (FusedHNet)")
         self.m = model
         self.enc = self.main = self.dec = None
         self.zd: torch.Tensor | None = None

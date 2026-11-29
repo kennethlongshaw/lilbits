@@ -54,7 +54,8 @@ BEST = {
 
 def build(cfg: dict) -> nn.Module:
     if cfg["arch"] == "plain":
-        return LeanLM(cfg["d"], cfg["heads"], cfg["layers"], lambda i, o: nn.Linear(i, o, bias=False), n_draft=0)
+        lin = lambda i, o: nn.Linear(i, o, bias=False)
+        return LeanLM(cfg["d"], cfg["heads"], cfg["layers"], lin, n_draft=0, conv_size=cfg.get("conv_size", 1))
     keys = SpaceHNetConfig.__dataclass_fields__
     return SpaceHNet(SpaceHNetConfig(**{k: v for k, v in cfg.items() if k in keys}))
 
@@ -111,6 +112,7 @@ def cmd_train(a) -> None:
             n_main=a.n_main, n_dec=a.n_dec, align=a.align, max_patch=a.max_patch, wd=a.wd,
         )  # fmt: skip
         cfg["corpus"] = a.corpus
+        cfg["conv_size"] = a.conv_size
         ck = None
     corpus = cfg.get("corpus", "mixed")  # checkpoints from before --corpus trained on mixed
     torch.manual_seed(cfg["seed"])
@@ -312,6 +314,8 @@ def main() -> None:
     t.add_argument("--n-dec", type=int, default=2)
     t.add_argument("--align", choices=["end", "start"], default="end")
     t.add_argument("--max-patch", type=int, default=16)
+    t.add_argument("--conv-size", type=int, default=1,
+                   help="causal depthwise conv on GDN q/k/v (1: off); history is kept in decode state")  # fmt: skip
     t.add_argument("--steps", type=int, default=3000)
     t.add_argument("--batch", type=int, default=16)
     t.add_argument("--seq", type=int, default=256)

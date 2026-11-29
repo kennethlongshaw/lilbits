@@ -21,18 +21,19 @@ from lilbits.inference.fused import FMT, _Layer, _Mat, _Model, _rows, _tiles, _u
 ALIGN = {"end": 0, "start": 1}
 
 
-def _stack(sd: dict, prefix: str, n: int, d: int, H: int, fmt: str, out: dict, name: str) -> int:
+def _stack(sd: dict, prefix: str, n: int, d: int, H: int, fmt: str, out: dict, name: str, K: int = 1) -> int:
     dp = _up32(d)
     hid = sd[f"{prefix}0.mlp.gate.weight"].shape[0]
     hp = _up32(hid)
     for l in range(n):
         g = lambda k, p=f"{prefix}{l}.": sd[p + k]
-        conv = lambda k, g=g: g(f"mixer.conv_{k}.conv.weight")[:, 0, :]
+        conv = lambda k, g=g: g(f"mixer.conv_{k}.conv.weight")[:, 0, :]  # (d, K)
+        fold = (lambda k: conv(k)) if K == 1 else (lambda k: 1.0)  # K = 1: the conv is a per-row scale
         w_in = np.concatenate(
             [
-                g("mixer.q.weight") * conv("q"),
-                g("mixer.k.weight") * conv("k"),
-                g("mixer.v.weight") * conv("v"),
+                g("mixer.q.weight") * fold("q"),
+                g("mixer.k.weight") * fold("k"),
+                g("mixer.v.weight") * fold("v"),
                 g("mixer.gate.weight"),
                 g("mixer.a.weight"),
                 g("mixer.b.weight"),
@@ -43,9 +44,11 @@ def _stack(sd: dict, prefix: str, n: int, d: int, H: int, fmt: str, out: dict, n
         put("o", _tiles(g("mixer.o.weight") * np.tile(g("mixer.o_norm.weight"), H)[None], fmt, dp))
         put("up", _tiles(np.concatenate([g("mlp.gate.weight"), g("mlp.up.weight")]) * g("n2.weight")[None], fmt, dp))
         put("down", _tiles(g("mlp.down.weight"), fmt, hp))
+        if K > 1:
+            out[f"{name}.l{l}.conv"] = np.concatenate([conv("q"), conv("k"), conv("v")]).astype(np.float32)
         out[f"{name}.l{l}.negA"] = -np.exp(g("mixer.A_log")).astype(np.float32)
         out[f"{name}.l{l}.dt_bias"] = g("mixer.dt_bias").astype(np.float32)
-    out[f"{name}.meta"] = np.array([d, dp, H, d // H, hid, hp, n, 256, FMT[fmt]], np.int64)
+    out[f"{name}.meta"] = np.array([d, dp, H, d // H, hid, hp, n, 256, FMT[fmt], K], np.int64)
     return hid
 
 
@@ -57,9 +60,10 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     do, dm = c.d_outer, c.d_main
     po, pm = _up32(do), _up32(dm)
     out: dict[str, np.ndarray] = {}
-    _stack(sd, "encoder.", c.n_enc, do, c.heads_outer, fmt, out, "enc")
-    _stack(sd, "main.", c.n_main, dm, c.heads_main, fmt, out, "main")
-    _stack(sd, "decoder.", c.n_dec, do, c.heads_outer, fmt, out, "dec")
+    K = getattr(c, "conv_size", 1)
+    _stack(sd, "encoder.", c.n_enc, do, c.heads_outer, fmt, out, "enc", K)
+    _stack(sd, "main.", c.n_main, dm, c.heads_main, fmt, out, "main", K)
+    _stack(sd, "decoder.", c.n_dec, do, c.heads_outer, fmt, out, "dec", K)
     E = sd["embed.weight"]
     out.update({f"emb.{k}": v for k, v in _rows(E, fmt, po).items()})
     out.update({f"head.{k}": v for k, v in _tiles(E * sd["norm.weight"][None], fmt, po).items()})
@@ -121,7 +125,9 @@ class FusedHNet:
         self._keep = []
 
         def model(name: str, with_io: bool) -> _Model:
-            d, dp, H, D, hid, hp, L, V, _ = (int(x) for x in self.arr[f"{name}.meta"])
+            meta = [int(x) for x in self.arr[f"{name}.meta"]]
+            d, dp, H, D, hid, hp, L, V = meta[:8]
+            K = meta[9] if len(meta) > 9 else 1
             layers = (_Layer * L)()
             for l in range(L):
                 p = f"{name}.l{l}"
@@ -132,12 +138,13 @@ class FusedHNet:
                     mat(f"{p}.down", d, hid, hp),
                     self.arr[f"{p}.negA"].ctypes.data,
                     self.arr[f"{p}.dt_bias"].ctypes.data,
+                    self.arr[f"{p}.conv"].ctypes.data if K > 1 else None,
                 )
             self._keep.append(layers)
             emb_fmt = FMT["i8"] if self.fmt == "w8a8" else fmt
             emb = mat("emb", V, d, dp, emb_fmt) if with_io else _Mat()
             head = mat("head", V, d, dp) if with_io else _Mat()
-            return _Model(d, dp, H, D, hid, hp, L, V, np.finfo(np.float32).eps, emb, head, layers)
+            return _Model(d, dp, H, D, hid, hp, L, V, np.finfo(np.float32).eps, emb, head, layers, K)
 
         enc, main, dec = model("enc", True), model("main", False), model("dec", False)
         do, dm = enc.d, main.d

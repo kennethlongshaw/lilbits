@@ -24,12 +24,13 @@ from lilbits.mixers.recurrent import MIXERS
 
 
 class StatefulBlock(nn.Module):
-    """x, state -> x, state. With conv_size=1 the mixer's recurrent state is the block's whole memory."""
+    """x, state -> x, state. With conv_size=1 the mixer's recurrent state is the block's whole memory. conv_size > 1
+    (a causal depthwise conv on q / k / v) is only correct over one call: the carried state holds no conv history."""
 
-    def __init__(self, d_model: int, n_heads: int, linear, mixer: str = "gdn", mlp_linear=None):
+    def __init__(self, d_model: int, n_heads: int, linear, mixer: str = "gdn", mlp_linear=None, conv_size: int = 1):
         super().__init__()
         self.n1, self.n2 = nn.RMSNorm(d_model), nn.RMSNorm(d_model)
-        kw: dict[str, Any] = {"conv_size": 1} if mixer in ("gdn", "mamba2", "mlstm", "mingru") else {}
+        kw: dict[str, Any] = {"conv_size": conv_size} if mixer in ("gdn", "mamba2", "mlstm", "mingru") else {}
         self.mixer = MIXERS[mixer](d_model, n_heads, linear, **kw)
         self.mlp = SwiGLU(d_model, int(d_model * 8 / 3) // 8 * 8, mlp_linear or linear)
 
