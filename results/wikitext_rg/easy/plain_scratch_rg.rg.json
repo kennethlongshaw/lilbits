@@ -1,0 +1,221 @@
+{
+ "ckpt": "runs/20/plain_scratch_rg.pt",
+ "tasks": "easy",
+ "reads": 1,
+ "majority": {
+  "spell_backward": 0.0,
+  "chain_sum": 0.025,
+  "word_sequence_reversal": 0.0,
+  "letter_counting": 0.805
+ },
+ "acc": {
+  "spell_backward": 1.0,
+  "chain_sum": 0.955,
+  "word_sequence_reversal": 0.98,
+  "letter_counting": 0.83
+ },
+ "acc_mean": 0.9412499999999999,
+ "verifier": {
+  "spell_backward": 1.0,
+  "chain_sum": 0.955,
+  "word_sequence_reversal": 0.98,
+  "letter_counting": 0.83
+ },
+ "verifier_mean": 0.9412499999999999,
+ "n": 800,
+ "ms_per_question": 0.8492439100700722,
+ "cpu_ms_per_question": 0.9583232337500003,
+ "prompt_bytes_per_q": 95.63125,
+ "gen_bytes_per_q": 6.67875,
+ "samples": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): riddam\nAnswer: ",
+   "answer": "maddir",
+   "got": "maddir",
+   "score": 1.0
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aeon\nAnswer: ",
+   "answer": "noea",
+   "got": "noea",
+   "score": 1.0
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): Aht\nAnswer: ",
+   "answer": "thA",
+   "got": "thA",
+   "score": 1.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 16 + 21 =\nAnswer: ",
+   "answer": "37",
+   "got": "37",
+   "score": 1.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 92 + 82 =\nAnswer: ",
+   "answer": "174",
+   "got": "174",
+   "score": 1.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 4 - 4 =\nAnswer: ",
+   "answer": "0",
+   "got": "0",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: any, while\nAnswer: ",
+   "answer": "while, any",
+   "got": "while, any",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: whole, all\nAnswer: ",
+   "answer": "all, whole",
+   "got": "all, whole",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: we, United\nAnswer: ",
+   "answer": "United, we",
+   "got": "United, we",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"l\" appear in the text: \"whole\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "many times does the letter \"y\" appear in the text: \"the country where\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"e\" appear in the text: \"people of\"?\nAnswer: ",
+   "answer": "2",
+   "got": "2",
+   "score": 1.0
+  }
+ ],
+ "acc_hard": {
+  "spell_backward": 0.17,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.0,
+  "letter_counting": 0.54
+ },
+ "acc_mean_hard": 0.17750000000000002,
+ "verifier_hard": {
+  "spell_backward": 0.5408928571428572,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.0,
+  "letter_counting": 0.54
+ },
+ "verifier_mean_hard": 0.2702232142857143,
+ "n_hard": 800,
+ "ms_per_question_hard": 0.9476585236370738,
+ "cpu_ms_per_question_hard": 1.0422238987499999,
+ "prompt_bytes_per_q_hard": 104.38,
+ "gen_bytes_per_q_hard": 7.955,
+ "samples_hard": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): unlivable\nAnswer: ",
+   "answer": "elbavilnu",
+   "got": "elbiva",
+   "score": 0.4444444444444444
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): maenaite\nAnswer: ",
+   "answer": "etianeam",
+   "got": "etiena",
+   "score": 0.5
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aularian\nAnswer: ",
+   "answer": "nairalua",
+   "got": "nairua",
+   "score": 0.5
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 249 + 460 =\nAnswer: ",
+   "answer": "709",
+   "got": "85",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 103 - 163 =\nAnswer: ",
+   "answer": "-60",
+   "got": "-10",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 786 + 373 =\nAnswer: ",
+   "answer": "1159",
+   "got": "129",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " after the comma.\n\nReverse this list of words: of, included, danger, by\nAnswer: ",
+   "answer": "by, danger, included, of",
+   "got": "by, included, of",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "ce after the comma.\n\nReverse this list of words: Why, to, to, come, the\nAnswer: ",
+   "answer": "the, come, to, to, Why",
+   "got": "the, to, Why",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " the comma.\n\nReverse this list of words: elect, As, of, vibration, with\nAnswer: ",
+   "answer": "with, vibration, of, As, elect",
+   "got": "with, As, elect",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "he letter \"l\" appear in the text: \"electronic works and the medium on\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "es the letter \"e\" appear in the text: \"elect to provide a replacement\"?\nAnswer: ",
+   "answer": "6",
+   "got": "4",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "does the letter \"v\" appear in the text: \"sides by rival journals of a\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  }
+ ]
+}

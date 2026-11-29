@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20plan/hnet_bpp100_mix.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 874048,
+ "engine_bpb64": 1.9733800944789273
+}

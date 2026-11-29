@@ -60,3 +60,17 @@ def test_grpo_kl_term_is_nonnegative_and_pulls_toward_reference():
     assert logp.grad is not None
     # gradient descent moves each logp toward ref: above ref -> positive grad (decrease), below -> negative
     assert (logp.grad[[0, 2, 3]] > 0).all() and logp.grad[1] < 0
+
+
+def test_sample_recompute_ragged_prompts_greedy():
+    from lilbits.training.preference import sample_recompute
+
+    def logits_fn(x):  # next byte = previous byte + 1, and 10 (stop) after byte 3
+        nxt = torch.where(x == 3, torch.full_like(x, 10), x + 1)
+        return torch.nn.functional.one_hot(nxt, 256).float() * 10
+
+    buf, mask, out = sample_recompute(logits_fn, [bytes([0]), bytes([5, 6, 7])], 3, temperature=0)
+    assert out[0] == bytes([1, 2, 3])  # 3 bytes, no stop within n
+    assert out[1] == bytes([8, 9])  # 8, 9, then 10 = stop (dropped)
+    assert mask[0].sum() == 3 and mask[1].sum() == 3  # the stop byte is a target
+    assert buf[1, :6].tolist() == [5, 6, 7, 8, 9, 10]

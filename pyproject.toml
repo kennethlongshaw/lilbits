@@ -10,6 +10,7 @@ dependencies = ["numpy>=1.26", "torch>=2.9", "lightning>=2.5", "jsonargparse[sig
 gpu = ["helion>=1.6"]
 tune = ["optuna>=4.0"]
 plot = ["matplotlib>=3.8"]
+rg = ["reasoning-gym>=0.1.25"]
 
 [project.scripts]
 lb-train = "lilbits.training.train:main"

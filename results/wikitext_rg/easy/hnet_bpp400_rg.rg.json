@@ -1,0 +1,221 @@
+{
+ "ckpt": "runs/20/hnet_bpp400_rg.pt",
+ "tasks": "easy",
+ "reads": 1,
+ "majority": {
+  "spell_backward": 0.0,
+  "chain_sum": 0.025,
+  "word_sequence_reversal": 0.0,
+  "letter_counting": 0.805
+ },
+ "acc": {
+  "spell_backward": 0.215,
+  "chain_sum": 0.41,
+  "word_sequence_reversal": 0.36,
+  "letter_counting": 0.79
+ },
+ "acc_mean": 0.44375,
+ "verifier": {
+  "spell_backward": 0.7123333333333334,
+  "chain_sum": 0.41200000000000003,
+  "word_sequence_reversal": 0.36,
+  "letter_counting": 0.79
+ },
+ "verifier_mean": 0.5685833333333333,
+ "n": 800,
+ "ms_per_question": 0.7338874462311651,
+ "cpu_ms_per_question": 0.8337637374999995,
+ "prompt_bytes_per_q": 95.63125,
+ "gen_bytes_per_q": 6.6725,
+ "samples": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): riddam\nAnswer: ",
+   "answer": "maddir",
+   "got": "midere",
+   "score": 0.3333333333333333
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aeon\nAnswer: ",
+   "answer": "noea",
+   "got": "noia",
+   "score": 0.75
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): Aht\nAnswer: ",
+   "answer": "thA",
+   "got": "thu",
+   "score": 0.6666666666666666
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 16 + 21 =\nAnswer: ",
+   "answer": "37",
+   "got": "39",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 92 + 82 =\nAnswer: ",
+   "answer": "174",
+   "got": "176",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 4 - 4 =\nAnswer: ",
+   "answer": "0",
+   "got": "0",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: any, while\nAnswer: ",
+   "answer": "while, any",
+   "got": "whole, any",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: whole, all\nAnswer: ",
+   "answer": "all, whole",
+   "got": "all, where",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: we, United\nAnswer: ",
+   "answer": "United, we",
+   "got": "United, we",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"l\" appear in the text: \"whole\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "many times does the letter \"y\" appear in the text: \"the country where\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"e\" appear in the text: \"people of\"?\nAnswer: ",
+   "answer": "2",
+   "got": "1",
+   "score": 0.0
+  }
+ ],
+ "acc_hard": {
+  "spell_backward": 0.0,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.005,
+  "letter_counting": 0.565
+ },
+ "acc_mean_hard": 0.1425,
+ "verifier_hard": {
+  "spell_backward": 0.3912797619047619,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.005,
+  "letter_counting": 0.565
+ },
+ "verifier_mean_hard": 0.24031994047619046,
+ "n_hard": 800,
+ "ms_per_question_hard": 0.8445915925858571,
+ "cpu_ms_per_question_hard": 0.9338228337499999,
+ "prompt_bytes_per_q_hard": 104.38,
+ "gen_bytes_per_q_hard": 9.50875,
+ "samples_hard": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): unlivable\nAnswer: ",
+   "answer": "elbavilnu",
+   "got": "eldernu",
+   "score": 0.2222222222222222
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): maenaite\nAnswer: ",
+   "answer": "etianeam",
+   "got": "etamaoM",
+   "score": 0.25
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aularian\nAnswer: ",
+   "answer": "nairalua",
+   "got": "naitaox",
+   "score": 0.5
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 249 + 460 =\nAnswer: ",
+   "answer": "709",
+   "got": "99",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 103 - 163 =\nAnswer: ",
+   "answer": "-60",
+   "got": "1",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 786 + 373 =\nAnswer: ",
+   "answer": "1159",
+   "got": "144",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " after the comma.\n\nReverse this list of words: of, included, danger, by\nAnswer: ",
+   "answer": "by, danger, included, of",
+   "got": "by, licens, ago",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "ce after the comma.\n\nReverse this list of words: Why, to, to, come, the\nAnswer: ",
+   "answer": "the, come, to, to, Why",
+   "got": "the, come, the, the",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " the comma.\n\nReverse this list of words: elect, As, of, vibration, with\nAnswer: ",
+   "answer": "with, vibration, of, As, elect",
+   "got": "with, remote, all",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "he letter \"l\" appear in the text: \"electronic works and the medium on\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "es the letter \"e\" appear in the text: \"elect to provide a replacement\"?\nAnswer: ",
+   "answer": "6",
+   "got": "3",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "does the letter \"v\" appear in the text: \"sides by rival journals of a\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  }
+ ]
+}

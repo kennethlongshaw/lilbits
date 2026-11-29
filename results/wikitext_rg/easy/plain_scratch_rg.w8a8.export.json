@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20/plain_scratch_rg.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 601488,
+ "engine_bpb64": 11.44208886546105
+}

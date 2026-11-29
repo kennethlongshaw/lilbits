@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20plan/hnet_pre_plan_r3_rg.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 874048,
+ "engine_bpb64": 8.014591820819879
+}

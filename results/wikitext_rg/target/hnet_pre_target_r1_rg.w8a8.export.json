@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20target/hnet_pre_target_r1_rg.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 874048,
+ "engine_bpb64": 6.368902053803128
+}

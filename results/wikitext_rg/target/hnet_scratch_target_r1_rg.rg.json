@@ -1,0 +1,251 @@
+{
+ "ckpt": "runs/20target/hnet_scratch_target_r1_rg.pt",
+ "tasks": "target",
+ "reads": 1,
+ "majority": {
+  "spell_backward": 0.0,
+  "chain_sum": 0.025,
+  "word_sequence_reversal": 0.0,
+  "letter_counting": 0.68,
+  "word_sorting": 0.0,
+  "family_relationships": 0.255,
+  "path_star": 0.0,
+  "shortest_path": 0.14,
+  "maze": 0.49,
+  "course_schedule": 0.52
+ },
+ "acc": {
+  "spell_backward": 0.94,
+  "chain_sum": 0.29,
+  "word_sequence_reversal": 0.765,
+  "letter_counting": 0.67,
+  "word_sorting": 0.375,
+  "family_relationships": 0.395,
+  "path_star": 0.055,
+  "shortest_path": 0.735,
+  "maze": 0.49,
+  "course_schedule": 0.89
+ },
+ "acc_mean": 0.5605,
+ "verifier": {
+  "spell_backward": 0.9865833333333334,
+  "chain_sum": 0.2925,
+  "word_sequence_reversal": 0.773700980392157,
+  "letter_counting": 0.67,
+  "word_sorting": 0.655,
+  "family_relationships": 0.395,
+  "path_star": 0.055,
+  "shortest_path": 0.755,
+  "maze": 0.49,
+  "course_schedule": 0.89
+ },
+ "verifier_mean": 0.596278431372549,
+ "n": 2000,
+ "ms_per_question": 1.8950250699963362,
+ "cpu_ms_per_question": 2.1638023754999995,
+ "prompt_bytes_per_q": 273.763,
+ "gen_bytes_per_q": 8.3535,
+ "samples": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): riddam\nAnswer: ",
+   "answer": "maddir",
+   "got": "maddir",
+   "score": 1.0
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aeon\nAnswer: ",
+   "answer": "noea",
+   "got": "noea",
+   "score": 1.0
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): Aht\nAnswer: ",
+   "answer": "thA",
+   "got": "tha",
+   "score": 1.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 16 + 21 =\nAnswer: ",
+   "answer": "37",
+   "got": "40",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 92 + 82 =\nAnswer: ",
+   "answer": "174",
+   "got": "179",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 4 - 4 =\nAnswer: ",
+   "answer": "0",
+   "got": "1",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: any, while\nAnswer: ",
+   "answer": "while, any",
+   "got": "while, any",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: whole, all\nAnswer: ",
+   "answer": "all, whole",
+   "got": "all, whole",
+   "score": 1.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "s with a space after the comma.\n\nReverse this list of words: we, United\nAnswer: ",
+   "answer": "United, we",
+   "got": "United, we",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"h\" appear in the text: \"whole of\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "How many times does the letter \"i\" appear in the text: \"we wish\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "ow many times does the letter \"f\" appear in the text: \"people of this\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  }
+ ],
+ "acc_hard": {
+  "spell_backward": 0.0,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.005,
+  "letter_counting": 0.535,
+  "word_sorting": 0.0,
+  "family_relationships": 0.24,
+  "path_star": 0.0,
+  "shortest_path": 0.23,
+  "maze": 0.0,
+  "course_schedule": 0.765
+ },
+ "acc_mean_hard": 0.17750000000000002,
+ "verifier_hard": {
+  "spell_backward": 0.3963988095238095,
+  "chain_sum": 0.0,
+  "word_sequence_reversal": 0.005,
+  "letter_counting": 0.535,
+  "word_sorting": 0.17983333333333335,
+  "family_relationships": 0.24,
+  "path_star": 0.0,
+  "shortest_path": 0.26,
+  "maze": 0.0,
+  "course_schedule": 0.765
+ },
+ "verifier_mean_hard": 0.23812321428571429,
+ "n_hard": 2000,
+ "ms_per_question_hard": 2.1059756925078545,
+ "cpu_ms_per_question_hard": 2.337855739,
+ "prompt_bytes_per_q_hard": 294.3805,
+ "gen_bytes_per_q_hard": 10.369,
+ "samples_hard": [
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): unlivable\nAnswer: ",
+   "answer": "elbavilnu",
+   "got": "elbelupununununu",
+   "score": 0.3333333333333333
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): maenaite\nAnswer: ",
+   "answer": "etianeam",
+   "got": "etinam",
+   "score": 0.375
+  },
+  {
+   "task": "spell_backward",
+   "prompt": "Spell this word backward (example: sun -> nus): aularian\nAnswer: ",
+   "answer": "nairalua",
+   "got": "nairuaaqaaa",
+   "score": 0.5
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 249 + 460 =\nAnswer: ",
+   "answer": "709",
+   "got": "104",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 103 - 163 =\nAnswer: ",
+   "answer": "-60",
+   "got": "-1",
+   "score": 0.0
+  },
+  {
+   "task": "chain_sum",
+   "prompt": "State the final answer to the following arithmetic problem: 786 + 373 =\nAnswer: ",
+   "answer": "1159",
+   "got": "153",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " after the comma.\n\nReverse this list of words: of, included, danger, by\nAnswer: ",
+   "answer": "by, danger, included, of",
+   "got": "bangh, included, bonght, of",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": "ce after the comma.\n\nReverse this list of words: Why, to, to, come, the\nAnswer: ",
+   "answer": "the, come, to, to, Why",
+   "got": "the, to, come, Why",
+   "score": 0.0
+  },
+  {
+   "task": "word_sequence_reversal",
+   "prompt": " the comma.\n\nReverse this list of words: elect, As, of, vibration, with\nAnswer: ",
+   "answer": "with, vibration, of, As, elect",
+   "got": "wider, of, electronic, elect",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "he letter \"l\" appear in the text: \"electronic works and the medium on\"?\nAnswer: ",
+   "answer": "1",
+   "got": "2",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "es the letter \"e\" appear in the text: \"elect to provide a replacement\"?\nAnswer: ",
+   "answer": "6",
+   "got": "3",
+   "score": 0.0
+  },
+  {
+   "task": "letter_counting",
+   "prompt": "does the letter \"v\" appear in the text: \"sides by rival journals of a\"?\nAnswer: ",
+   "answer": "1",
+   "got": "1",
+   "score": 1.0
+  }
+ ]
+}

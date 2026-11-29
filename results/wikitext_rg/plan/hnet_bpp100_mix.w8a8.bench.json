@@ -1,0 +1,14 @@
+{
+ "decode_ms_per_byte": 0.0101,
+ "decode_bytes_per_s": 98887,
+ "decode_cpu_ms_per_byte": 0.0098,
+ "prefill_bytes_per_s": 149288,
+ "main_steps_per_byte": 0.2305,
+ "bundle_bytes": 866856,
+ "state_bytes": 76544,
+ "rss_mib": 4.26,
+ "peak_rss_mib": 4.26,
+ "rss_before_model_mib": 2.2,
+ "reads": 1,
+ "prompt_ms": 4.039
+}

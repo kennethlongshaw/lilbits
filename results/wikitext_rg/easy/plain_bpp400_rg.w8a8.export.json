@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20/plain_bpp400_rg.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 601488,
+ "engine_bpb64": 8.359472129260933
+}

@@ -20,8 +20,12 @@ Larger corpora (``source=`` in CorpusBytes / split_text), ~100 MB train + ~5 MB 
                  original text exactly. Train = start of train_0000, test = start of the mirror's held-out val_000.
     wiki40b      Wiki40B en 1.3.0 (cleaned Wikipedia articles, CC BY-SA 3.0) from Google's public TFDS bucket.
                  Train = train shards 0-1, test = start of the official validation split.
-The first use downloads ~190 MB (fineweb_edu) or ~210 MB (wiki40b), checks the SHA-256 pins and caches the decoded
-text as .txt next to the downloads.
+    wikitext103  WikiText-103 raw v1 (Merity et al. 2016, Good / Featured Wikipedia articles, CC BY-SA 3.0), the whole
+                 ~530 MB train split and the official test split (~1.3 MB). The raw files are tokenized ("lobster ,
+                 is", "1 @,@ 000"); `wikitext_detokenize` turns them back into ordinary text so the byte model sees the
+                 same spacing as downstream prompts. `= Title =` headings are kept.
+The first use downloads ~190 MB (fineweb_edu), ~210 MB (wiki40b) or ~190 MB (wikitext103), checks the SHA-256 pins and
+caches the decoded text as .txt next to the downloads.
 
 Cache dir: $LILBITS_CACHE/corpus (default ~/.cache/lilbits/corpus).
 """
@@ -32,6 +36,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import urllib.request
 import zipfile
@@ -292,7 +297,44 @@ def _wiki40b_text(split: str) -> str:
     return _cached_text(f"wiki40b_{split}.txt", build)
 
 
-SOURCES = {"mixed": _mixed_text, "fineweb_edu": _fineweb_text, "wiki40b": _wiki40b_text}
+WIKITEXT103 = ("wikitext-103-raw-v1.zip", "https://wikitext.smerity.com/wikitext-103-raw-v1.zip",
+               "91c00ae287f0d699e18605c84afc9e45c192bc6b7797ff8837e5474655a33794")  # fmt: skip
+_WT_PUNCT = re.compile(r" ([.,;:!?%)\]}]|'s\b|'re\b|'ve\b|'ll\b|'d\b|'m\b|n't\b)")
+_WT_OPEN = re.compile(r"([(\[{$]) ")
+_WT_QUOTE = re.compile(r'" ([^"\n]*?) "')
+
+
+def wikitext_detokenize(text: str) -> str:
+    """Undo WikiText's tokenization: ` @-@ ` -> `-`, ` @,@ ` -> `,`, ` @.@ ` -> `.`, no space before closing
+    punctuation and clitics or after opening brackets, `" x "` -> `"x"`, `= = h = =` -> `== h ==`, and the leading /
+    trailing space of every line. WikiText's rare `isn 't` (52 times in the test split) is left as it is."""
+    text = text.replace(" @-@ ", "-").replace(" @,@ ", ",").replace(" @.@ ", ".")
+    out = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if line.startswith("="):  # headings: "= = Description = =" -> "== Description =="
+            line = re.sub(r"(?<==) (?==)", "", line)
+        else:
+            line = _WT_QUOTE.sub(r'"\1"', _WT_OPEN.sub(r"\1", _WT_PUNCT.sub(r"\1", line)))
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def _wikitext103_text(split: str) -> str:
+    def build():
+        with zipfile.ZipFile(_download(*WIKITEXT103)) as z:
+            raw = z.read(f"wikitext-103-raw/wiki.{split}.raw").decode("utf-8")
+        return wikitext_detokenize(raw)
+
+    return _cached_text(f"wikitext103_{split}.txt", build)
+
+
+SOURCES = {
+    "mixed": _mixed_text,
+    "fineweb_edu": _fineweb_text,
+    "wiki40b": _wiki40b_text,
+    "wikitext103": _wikitext103_text,
+}
 
 
 @cache
@@ -308,7 +350,8 @@ def split_text(split: str, source: str = "mixed") -> str:
 class CorpusBytes:
     """Random byte windows (vocab 256) from one split. Non-ASCII characters are stored as their UTF-8 bytes.
 
-    source: "mixed" (~10 MB, the default), "fineweb_edu" or "wiki40b" (~100 MB train / ~5 MB test each)."""
+    source: "mixed" (~10 MB, the default), "fineweb_edu" or "wiki40b" (~100 MB train / ~5 MB test each), "wikitext103"
+    (~530 MB train / ~1.3 MB test)."""
 
     vocab = 256
 

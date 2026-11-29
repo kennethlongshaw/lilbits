@@ -48,3 +48,16 @@ def test_wiki40b_clean():
 def test_take_keeps_whole_documents_up_to_the_limit():
     assert corpus._take(["aaaa", " ", "bbbb", "cccc"], 13) == "aaaa\n\nbbbb"
     assert corpus._take(["x" * 100], 10) == "x" * 10  # one huge document is cut, not dropped
+
+
+def test_wikitext_detokenize():
+    from lilbits.corpus import wikitext_detokenize
+
+    raw = (
+        " \n = Homarus gammarus = \n \n It grows to 60 cm ( 24 in ) , weighs 1 @,@ 000 g , "
+        'and is " lobster red " when it \'s cooked @-@ like 0 @.@ 7 kg . \n \n = = Description = = \n'
+    )
+    assert wikitext_detokenize(raw) == (
+        '= Homarus gammarus =\n\nIt grows to 60 cm (24 in), weighs 1,000 g, and is "lobster red" when it\'s '
+        "cooked-like 0.7 kg.\n\n== Description =="
+    )

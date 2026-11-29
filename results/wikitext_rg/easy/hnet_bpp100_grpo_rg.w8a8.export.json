@@ -1,0 +1,6 @@
+{
+ "ckpt": "runs/20/hnet_bpp100_grpo_rg.pt",
+ "fmt": "w8a8",
+ "bundle_bytes": 874048,
+ "engine_bpb64": 10.246861722247306
+}

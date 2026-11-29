@@ -44,6 +44,11 @@ class SpaceHNetConfig:
     align: str = "end"  # end | start
     max_patch: int = 16
     conv_size: int = 1  # causal depthwise conv width on every GDN block's q / k / v (1: a per-channel scale)
+    # main_loops > 1: the main network runs this many times per patch with shared weights, each pass on the previous
+    # pass's output plus the patch input (input injection) and with its own GDN states: hidden-state "thinking" in
+    # depth at main_loops x the main network's (per-patch, so ~1/5.9 per byte) cost. Torch only (the Rust engine runs
+    # one pass).
+    main_loops: int = 1
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -107,7 +112,10 @@ class SpaceHNet(nn.Module):
         # end (causal main network: padding after a row's last patch never reaches its real patches)
         slot = torch.where(b, pid, torch.full_like(pid, n))
         hb = h.new_zeros(B, n + 1, h.shape[-1]).scatter(1, slot[..., None].expand_as(h), h)[:, :n]
-        z, _ = _run(self.main, self.up(self.n_up(hb)), None)
+        u = self.up(self.n_up(hb))
+        z, _ = _run(self.main, u, None)
+        for _ in range(self.cfg.main_loops - 1):
+            z, _ = _run(self.main, z + u, None)
         zd = self.down(self.n_down(z))
         y = zd.gather(1, pid[..., None].expand(B, T, zd.shape[-1])) + self.residual(h)
         y, _ = _run(self.decoder, y, None)
@@ -126,7 +134,7 @@ class SpaceHNet(nn.Module):
             return sum(m.in_features * m.out_features for m in mods.modules() if isinstance(m, nn.Linear))
 
         outer = lin(self.encoder) + lin(self.decoder) + lin(self.residual) + 256 * self.cfg.d_outer
-        patch = lin(self.main) + lin(self.up) + lin(self.down)
+        patch = lin(self.main) * self.cfg.main_loops + lin(self.up) + lin(self.down)
         return outer + patch / bytes_per_patch
 
 
@@ -141,6 +149,8 @@ class SpaceHNetStream:
     boundaries, decided from the bytes seen so far (the same rule as training)."""
 
     def __init__(self, model: SpaceHNet):
+        if model.cfg.main_loops > 1:
+            raise ValueError("SpaceHNetStream runs the main network once per patch: use main_loops=1")
         if model.cfg.conv_size > 1:
             raise ValueError("SpaceHNetStream carries no conv history: use conv_size=1, or the Rust engine (FusedHNet)")
         self.m = model
