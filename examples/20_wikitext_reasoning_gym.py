@@ -46,6 +46,7 @@ import dataclasses
 import itertools
 import json
 import math
+import random
 import subprocess
 import sys
 import threading
@@ -382,12 +383,39 @@ def cmd_finetune(a) -> dict:
         train = new
         ft["shuffle_answers"] = True
     ft["pause"] = getattr(a, "pause", 0) or 0
-    X, M, n_real = rg_tensors(train, a.reads, ft["pause"])
-    X, M = X.to(dev), M.to(dev)
+    # --curriculum logic1,logic2: harder task sets after a.tasks (one level per batch).
+    #   mix     every level from the start, uniformly
+    #   gate    the next level unlocks when the running answer loss on the newest falls below --gate (at the latest
+    #           after an equal share of the steps); then half the batches come from the newest level
+    #   smooth  a progress p in [0, levels - 1] moves up while the running loss on the frontier is below --gate; the
+    #           frontier mixes level floor(p) and the next one by the fraction of p, and 30% of batches replay the
+    #           levels below floor(p). p moves at most (levels - 1) / (0.4 steps) per step and is pushed up to reach the
+    #           top by 75% of the steps at the latest, so a stuck loss cannot stall the schedule
+    levels = [a.tasks, *[t for t in (getattr(a, "curriculum", "") or "").split(",") if t]]
+    sets = [train] + [list(examples("train", n_per, tasks=t)) for t in levels[1:]]
+    data = []
+    for exs in sets:
+        Xl, Ml, real = rg_tensors(exs, a.reads, ft["pause"])
+        lens = torch.tensor([len(e.read(a.reads, ft["pause"]).encode()) + len(e.answer.encode()) + 1 for e in exs])
+        data.append((Xl.to(dev), Ml.to(dev), real, lens.to(dev)))
+    X, M, n_real, _ = data[0]
+    mode = getattr(a, "cur_mode", "gate") if len(levels) > 1 else "none"
+    ft.update(levels=levels, cur_mode=mode, gate=getattr(a, "gate", 0.2), unlocked_at=[0])
+    unlocked, ema, rng_lv = 1 if mode == "gate" else len(levels), None, random.Random(seed)
+    top, prog = len(levels) - 1, 0.0
+    if mode == "smooth":
+        ft["progress"] = []
+
+    def smooth_level() -> int:
+        k = int(prog)
+        f = prog - k
+        if k > 0 and rng_lv.random() < 0.3:
+            return rng_lv.randrange(k)  # replay an easier level
+        return k + 1 if k < top and rng_lv.random() < f else k
+
     # --text-frac: that share of every batch is WikiText-103 rows of the same length, against forgetting
     n_text = round(ft["text_frac"] * ft["batch"])
     text = CorpusBytes("train", source=CORPUS).data.to(dev) if n_text else None
-    offs = torch.arange(X.shape[1], device=dev)
     g = torch.Generator(device=dev).manual_seed(1 + seed)
     step_fn = lambda x, m: ft_loss(model, x, m, n_text)
     if not a.no_compile:
@@ -400,12 +428,24 @@ def cmd_finetune(a) -> dict:
     with Meter() as mt, GpuPower() as pw:
         t0 = time.perf_counter()
         for step in range(1, ft["steps"] + 1):
+            newest = unlocked - 1
+            if mode == "smooth":
+                lv = smooth_level()
+            else:
+                lv = (
+                    newest if mode != "mix" and (unlocked == 1 or rng_lv.random() < 0.5) else rng_lv.randrange(unlocked)
+                )
+            X, M, n_real, lens = data[lv]
             idx = torch.randint(0, len(X), (ft["batch"] - n_text,), device=dev, generator=g)
-            x, m = X[idx].long(), M[idx]
+            # pad only to the batch's longest row, rounded up to a power of two (a few shapes for torch.compile)
+            T = min(X.shape[1], max(128, 1 << (int(lens[idx].max()) - 1).bit_length()))
+            # at most batch x 1 KB of bytes per step: 64 rows of 4 KB (hard circuit_logic) spilled past 24 GB
+            idx = idx[: max(4, min(len(idx), ft["batch"] * 1024 // T))]
+            x, m = X[idx, :T].long(), M[idx, : T - 1]
             if n_text:
-                ix = torch.randint(0, len(text) - X.shape[1], (n_text, 1), device=dev, generator=g)
-                x = torch.cat([x, text[ix + offs].long()])
-            n_bytes += len(idx) * n_real / len(X) + n_text * X.shape[1]
+                ix = torch.randint(0, len(text) - T, (n_text, 1), device=dev, generator=g)
+                x = torch.cat([x, text[ix + torch.arange(T, device=dev)].long()])
+            n_bytes += len(idx) * n_real / len(X) + n_text * T
             for grp in opt.param_groups:
                 grp["lr"] = fl.lr_at(step - 1, ft["steps"], ft["lr"])
             loss = step_fn(x, m)
@@ -414,8 +454,26 @@ def cmd_finetune(a) -> dict:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             losses.append(loss.detach())
+            if mode == "smooth":
+                if lv >= int(prog):  # frontier batches only
+                    ema = loss.item() if ema is None else 0.98 * ema + 0.02 * loss.item()
+                if ema is not None and ema < ft["gate"] and step > 100:
+                    prog = min(top, prog + top / (0.4 * ft["steps"]))
+                prog = max(prog, min(top, top * (step / ft["steps"] - 0.15) / 0.6))
+                if step % 100 == 0:
+                    ft["progress"].append((step, round(prog, 3), None if ema is None else round(ema, 4)))
+            if mode == "gate" and unlocked < len(levels):
+                if lv == newest:
+                    ema = loss.item() if ema is None else 0.98 * ema + 0.02 * loss.item()
+                share = ft["steps"] * unlocked / len(levels)  # latest unlock point for the next level
+                if (ema is not None and ema < ft["gate"] and step > 200) or step >= share:
+                    unlocked += 1
+                    ft["unlocked_at"].append(step)
+                    ema = None
+                    print(json.dumps({"step": step, "unlock": levels[unlocked - 1]}), flush=True)
             if step % a.log_every == 0 or step == ft["steps"]:
-                row = {"step": step, "loss": torch.stack(losses).mean().item(), "s": time.perf_counter() - t0}
+                row = {"step": step, "loss": torch.stack(losses).mean().item(), "s": time.perf_counter() - t0,
+                       "level": lv, "unlocked": unlocked, "progress": prog}  # fmt: skip
                 log.append(row)
                 print(json.dumps(row), flush=True)
                 losses = []
@@ -433,11 +491,17 @@ def cmd_finetune(a) -> dict:
 
 
 def cmd_grpo(a) -> dict:
-    """GRPO on the Reasoning Gym train problems (lilbits.rg_tasks.reward: exact = 1, else partial credit), from a
-    pretrained or SFT checkpoint. Each step: P prompts x G samples at temperature 1 (stop at END or max_new bytes),
-    group-normalized advantages, one on-policy update (ratio 1, no clipping, no KL / reference model), mean over the
-    sampled bytes of each completion. Sampling re-runs the prefix per byte (works for both archs)."""
+    """GRPO from a pretrained or SFT checkpoint, on the task set's train pool or (--fresh, algo tasks) newly generated
+    problems every step. Each step: P prompts x G samples at temperature 1 (stop at END or max_new bytes), rewarded by
+    the task module (`reward`: verifier, or partial credit unless --no-shaping), centered group advantages (std
+    scaling with --std-norm), then --epochs update passes over the rollouts with per-byte PPO ratio clipping (one
+    pass = plain on-policy GRPO), no KL / reference model. Rollouts are sampled on the GPU by re-running the prefix
+    (--rollouts torch) or on the Rust engine in CPU worker processes (--rollouts engine, with fp32 / W8A8 importance
+    weights); --oversample K keeps only groups with mixed rewards out of K x P drawn (dynamic sampling)."""
     from lilbits.training.preference import group_advantages, sample_recompute, seq_logprob
+
+    def token_logprob(fn, x):  # (B, T) bytes -> (B, T - 1) log p of each next byte
+        return fn(x[:, :-1]).float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
 
     dev = device()
     model, ck = load(a.src)
@@ -448,14 +512,32 @@ def cmd_grpo(a) -> dict:
           "tasks": a.tasks or prev.get("tasks", "easy"), "reads": a.reads or prev.get("reads", 1)}  # fmt: skip
     if a.std_norm:
         gp["std_norm"] = True
-    for k in ("lr", "group", "prompts"):
+    for k in ("lr", "group", "prompts", "max_new"):
         if getattr(a, k, None):
             gp[k] = getattr(a, k)
     gp["pause"] = prev.get("pause", 0)
+    gp["norm"] = getattr(a, "norm", "seq") or "seq"
+    gp["oversample"] = getattr(a, "oversample", 1) or 1
+    kept_frac_sum = 0.0
+    gp["epochs"], gp["clip"] = getattr(a, "epochs", 1) or 1, getattr(a, "clip", 0.2) or 0.2
     tm = taskmod(gp["tasks"])
     END, reward = tm.END, tm.reward
     gp["n_per_task"] = prev.get("n_per_task", FT["n_per_task"])
-    train = tm.examples("train", gp["n_per_task"], tasks=gp["tasks"])
+    # a curriculum SFT checkpoint: GRPO on every level it trained on
+    train = [e for t in prev.get("levels") or [gp["tasks"]] for e in tm.examples("train", gp["n_per_task"], tasks=t)]
+    gp["fresh"] = bool(getattr(a, "fresh", False))
+    held_out = frozenset()
+    if gp["fresh"]:
+        if not gp["tasks"].startswith("algo"):
+            raise SystemExit("--fresh needs an algo task set (unlimited generators)")
+        from lilbits import algo_tasks
+
+        # never train on the test splits or on the paired eval set (examples/21_deep_reasoning.py paired)
+        held_out = frozenset(e.prompt for s in ("test", "hard") for e in algo_tasks.examples(s, 50, tasks=gp["tasks"]))
+        held_out |= frozenset(e.prompt for e in algo_tasks.fresh(2000, 31337, gp["tasks"]))
+    if getattr(a, "fixed", 0):  # sanity check: a fixed small problem set every step
+        train = train[:: max(1, len(train) // a.fixed)][: a.fixed]
+        gp["fixed"] = a.fixed
     if prev.get("train_prompts"):  # a --limit SFT run: keep to its problems
         keep = set(prev["train_prompts"])
         train = [e for e in train if e.prompt in keep]
@@ -464,18 +546,63 @@ def cmd_grpo(a) -> dict:
     opt = torch.optim.AdamW(model.parameters(), lr=gp["lr"], betas=(0.9, 0.95), weight_decay=gp["wd"])
     logits_fn = lambda x: model(x)[0]
     log, n_samples, n_gen, sample_s, fwd_bytes, upd_bytes = [], 0, 0, 0.0, 0, 0
+    # --rollouts engine: CPU workers sample on the Rust engine (W8A8 export of the current policy after every step),
+    # the GPU only scores and updates; importance weights (fp32 / W8A8 sequence probability, capped at 2) correct for
+    # the quantized sampler
+    gp["rollouts"] = getattr(a, "rollouts", "torch") or "torch"
+    sampler, export = None, None
+    if gp["rollouts"] == "engine":
+        from lilbits.inference import fused, fused_hnet
+        from lilbits.training.engine_rollouts import EngineSampler
+
+        export = fused.export if cfg["arch"] == "plain" else fused_hnet.export
+        sampler = EngineSampler(cfg, workers=getattr(a, "workers", None) or 16)
+        iw_sum = 0.0
     if dev == "cuda":
         torch.cuda.reset_peak_memory_stats()
     with Meter() as mt, GpuPower() as pw:
         t0 = time.perf_counter()
         for step in range(1, gp["steps"] + 1):
-            idx = torch.randint(0, len(train), (gp["prompts"],), generator=g).tolist()
-            exs = [train[i] for i in idx for _ in range(gp["group"])]
+            # --oversample K (engine rollouts): draw K x prompts problems, roll them all out, keep only groups whose
+            # samples got different rewards (DAPO dynamic sampling), up to `prompts` groups
+            n_cand = gp["prompts"] * gp["oversample"]
+            if gp.get("fresh"):  # never-seen problems every step (algo tasks: unlimited generators)
+                from lilbits import algo_tasks
+
+                batch = algo_tasks.fresh(n_cand, 10_000 + step, gp["tasks"], exclude=held_out)
+            else:
+                batch = [train[i] for i in torch.randint(0, len(train), (n_cand,), generator=g).tolist()]
+            exs = [e for e in batch for _ in range(gp["group"])]
             ts = time.perf_counter()
-            model.eval()
             prompts = [e.read(gp["reads"], gp["pause"]).encode() for e in exs]
-            buf, mask, outs = sample_recompute(logits_fn, prompts, gp["max_new"], gp["temperature"], ord(END), gd, dev)
-            model.train()
+            if sampler is not None:
+                sampler.update(export(model, "w8a8"))
+                got = sampler.sample(prompts[:: gp["group"]], gp["group"], gp["max_new"], gp["temperature"], ord(END),
+                                     seed=step)  # fmt: skip
+                if gp["oversample"] > 1:
+                    G = gp["group"]
+                    txt = [(c[:-1] if c.endswith(bytes([ord(END)])) else c).decode("utf-8", errors="replace")
+                           for c, _ in got]  # fmt: skip
+                    rw = [reward(e, t, gp["shaping"]) for e, t in zip(exs, txt, strict=True)]
+                    keep = [i for i in range(len(batch)) if max(rw[i * G : (i + 1) * G]) > min(rw[i * G : (i + 1) * G])]
+                    keep = keep[: gp["prompts"]] or [0]
+                    kept_frac_sum += len(keep) / gp["prompts"]
+                    sel = [i * G + j for i in keep for j in range(G)]
+                    exs, prompts, got = [exs[i] for i in sel], [prompts[i] for i in sel], [got[i] for i in sel]
+                width = max(len(p) + len(c) for p, (c, _) in zip(prompts, got, strict=True))
+                buf = torch.zeros(len(prompts), width, dtype=torch.long)
+                mask = torch.zeros(len(prompts), width - 1)
+                for i, (p, (c, _)) in enumerate(zip(prompts, got, strict=True)):
+                    buf[i, : len(p) + len(c)] = torch.tensor(list(p + c))
+                    mask[i, len(p) - 1 : len(p) + len(c) - 1] = 1
+                buf, mask = buf.to(dev), mask.to(dev)
+                lp_eng = torch.tensor([lp for _, lp in got], device=dev)
+                outs = [c[:-1] if c.endswith(bytes([ord(END)])) else c for c, _ in got]
+            else:
+                model.eval()
+                buf, mask, outs = sample_recompute(logits_fn, prompts, gp["max_new"], gp["temperature"], ord(END), gd,
+                                                   dev)  # fmt: skip
+                model.train()
             sample_s += time.perf_counter() - ts
             texts = [o.decode("utf-8", errors="replace") for o in outs]
             r = torch.tensor([reward(e, t, gp["shaping"]) for e, t in zip(exs, texts, strict=True)], device=dev)
@@ -484,29 +611,71 @@ def cmd_grpo(a) -> dict:
                 grp["lr"] = gp["lr"] * min(1.0, step / 10)  # short warmup, then constant
             T = int(mask.nonzero()[:, 1].max()) + 2  # buffer up to the last sampled byte
             p_max = max(len(e.read(gp["reads"], gp["pause"]).encode()) for e in exs)
-            fwd_bytes += len(exs) * sum(p_max + k for k in range(int(mask.sum(1).max())))
+            if sampler is None:  # GPU sampling re-runs the padded prefix per byte; the engine's CPU work is not counted
+                fwd_bytes += len(exs) * sum(p_max + k for k in range(int(mask.sum(1).max())))
             upd_bytes += len(exs) * (T - 1)
             # the same loss as grpo_loss (advantages over the whole batch), backpropagated in micro-batches so long
             # re-read prompts fit in GPU memory: one 256 x 2 KB H-Net backward took >24 GB and spilled to host RAM
             adv = group_advantages(r, gp["group"], std_norm=gp["std_norm"])
             lengths = mask.sum(1).clamp_min(1)
-            opt.zero_grad(set_to_none=True)
-            for c in range(0, len(exs), gp["micro"]):
-                sl = slice(c, c + gp["micro"])
-                logp = seq_logprob(logits_fn, buf[sl, :T], mask[sl, : T - 1])
-                (-(adv[sl] * logp / lengths[sl]).sum() / len(exs)).backward()
-            info = {"reward": r.mean().item()}
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            # micro-batches of at most `micro` rows and 64 KB of bytes: 64 rows x 4 KB (hard circuit_logic) spilled
+            micro = max(1, min(gp["micro"], 65536 // T))
+            if getattr(a, "diag", False):  # how much the step's updates move the sampled answers' log-prob
+                with torch.no_grad():
+                    before = seq_logprob(logits_fn, buf[:micro, :T], mask[:micro, : T - 1])
+            # --epochs K: K update passes over the same rollouts, each byte's probability ratio to the first pass
+            # clipped to 1 +- --clip (PPO), so reuse cannot overshoot; K = 1 is plain on-policy GRPO
+            old, wts = {}, {}
+            for epoch in range(gp["epochs"]):
+                opt.zero_grad(set_to_none=True)
+                for c in range(0, len(exs), micro):
+                    sl = slice(c, c + micro)
+                    mk = mask[sl, : T - 1]
+                    tl = token_logprob(logits_fn, buf[sl, :T]) * mk
+                    if epoch == 0:
+                        old[c] = tl.detach()
+                        w = torch.ones(tl.shape[0], device=dev)
+                        if sampler is not None:  # fp32 / W8A8 sequence probability, for the quantized sampler
+                            w = (tl.detach().sum(1) - lp_eng[sl]).exp().clamp(max=2.0)
+                            iw_sum += float(w.sum())
+                        wts[c] = w
+                    ratio = (tl - old[c]).exp()
+                    A = (adv[sl] * wts[c])[:, None]
+                    obj = torch.minimum(ratio * A, ratio.clamp(1 - gp["clip"], 1 + gp["clip"]) * A) * mk
+                    # norm "seq": each answer's sum / its length (GRPO); "token": / max_new for every answer (Dr. GRPO)
+                    den = lengths[sl] if gp["norm"] == "seq" else gp["max_new"]
+                    (-(obj.sum(1) / den).sum() / len(exs)).backward()
+                gnorm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))
+                opt.step()
+            rg = r.view(-1, gp["group"])
+            per_task: dict = {}
+            for e, x in zip(exs, r.tolist(), strict=True):
+                per_task.setdefault(e.task, []).append(x)
+            info = {"reward": r.mean().item(), "zero_signal_groups": float((rg.std(1) < 1e-6).float().mean()),
+                    "kept_groups": len(exs) // gp["group"],
+                    "reward_by_task": {t: round(sum(v) / len(v), 3) for t, v in per_task.items()},
+                    "adv_abs": float(adv.abs().mean()), "grad_norm": gnorm,
+                    "nll_per_byte": float(-(lp_eng.sum() if sampler is not None else 0) / mask.sum())}  # fmt: skip
+            if getattr(a, "diag", False):
+                sl = slice(0, micro)
+                with torch.no_grad():
+                    after = seq_logprob(logits_fn, buf[sl, :T], mask[sl, : T - 1])
+                d = (after - before) / lengths[sl]
+                pos = adv[sl] > 0
+                info["dlogp_pos_adv"] = float(d[pos].mean()) if pos.any() else 0.0
+                info["dlogp_neg_adv"] = float(d[adv[sl] < 0].mean()) if (adv[sl] < 0).any() else 0.0
             n_samples += len(exs)
             n_gen += int(mask.sum())
             if step % a.log_every == 0 or step == gp["steps"] or step == 1:
-                row = {"step": step, "reward": info["reward"], "exact": exact, "gen_bytes": mask.sum(1).mean().item(),
+                row = {"step": step, **info, "exact": exact, "gen_bytes": mask.sum(1).mean().item(),
                        "s": time.perf_counter() - t0, "sample_s": sample_s}  # fmt: skip
                 log.append(row)
                 print(json.dumps(row), flush=True)
         if dev == "cuda":
             torch.cuda.synchronize()
+    if sampler is not None:
+        sampler.close()
+        gp["mean_importance_weight"] = iw_sum / max(1, n_samples)
     bpp = cfg.get("eval", {}).get("bytes_per_patch", 5.9 if cfg["arch"] == "hnet" else 1.0)
     mpb = macs(model.cpu(), bpp)
     # linear FLOPs: sampling re-runs the padded prefix every byte (2 x MACs per byte run), the update is a forward +
@@ -560,7 +729,7 @@ def cmd_rg_eval(a) -> dict:
                 p = list(e.read(reads, post.get("pause", 0)).encode())
                 logits = lm.prefill(p)
                 out = []
-                while len(out) < 64:
+                while len(out) < 128:
                     b = int(logits.argmax())
                     if b == end:
                         break
@@ -728,7 +897,7 @@ def main() -> None:
     r.add_argument(
         "--tasks",
         default="easy",
-        choices=["easy", "plan", "target", "algo", "algo_trace"],
+        choices=["easy", "plan", "target", "logic", "algo", "algo_trace"],
         help="Reasoning Gym task set",
     )
     r.add_argument("--reads", type=int, default=1, help="post-training and eval read the question N times")
@@ -766,12 +935,16 @@ def main() -> None:
     f.add_argument(
         "--tasks",
         default="easy",
-        choices=["easy", "plan", "target", "algo", "algo_trace"],
+        choices=["easy", "plan", "target", "logic", "algo", "algo_trace"],
         help="lilbits.rg_tasks.TASK_SETS",
     )
     f.add_argument("--batch", type=int, help=f"default {FT['batch']}")
     f.add_argument("--seed", type=int, default=0, help="init (with --scratch) and batch order")
     f.add_argument("--pause", type=int, default=0, help="think bytes after the question (prefill cost only)")
+    f.add_argument("--curriculum", default="", help="comma-separated harder task sets after --tasks (e.g. logic1)")
+    f.add_argument("--cur-mode", default="smooth", choices=["smooth", "gate", "mix"],
+                   help="smooth: loss-paced mix with replay; gate: unlock by loss; mix: all at once")  # fmt: skip
+    f.add_argument("--gate", type=float, default=0.2, help="answer loss (nats / byte) that unlocks the next level")
     f.add_argument("--n-per-task", type=int, help="train problems per task (algo: per size; default 2000)")
     f.add_argument("--limit", type=int, default=0, help="keep only this many train problems per task (overfit check)")
     f.add_argument("--shuffle-answers", action="store_true", help="negative control: permute answers within a task")
@@ -784,7 +957,7 @@ def main() -> None:
     gr.add_argument("--steps", type=int, default=0)
     gr.add_argument(
         "--tasks",
-        choices=["easy", "plan", "target", "algo", "algo_trace"],
+        choices=["easy", "plan", "target", "logic", "algo", "algo_trace"],
         help="default: the checkpoint's SFT task set",
     )
     gr.add_argument("--reads", type=int, default=0, help="default: the checkpoint's SFT reads")
@@ -792,6 +965,22 @@ def main() -> None:
     gr.add_argument("--group", type=int)
     gr.add_argument("--prompts", type=int)
     gr.add_argument("--no-shaping", action="store_true", help="reward = the plain verifier score")
+    gr.add_argument("--rollouts", default="torch", choices=["torch", "engine"],
+                    help="engine: sample on the Rust engine in CPU worker processes, train on the GPU")  # fmt: skip
+    gr.add_argument("--workers", type=int, default=16, help="engine rollout processes (one core each)")
+    gr.add_argument("--epochs", type=int, default=1, help="update passes per rollout batch (PPO-clipped)")
+    gr.add_argument("--clip", type=float, default=0.2, help="PPO ratio clip")
+    gr.add_argument("--norm", default="seq", choices=["seq", "token"], help="loss scaling (see cmd_grpo)")
+    gr.add_argument(
+        "--oversample",
+        type=int,
+        default=1,
+        help="engine rollouts: draw this many x --prompts problems, keep only mixed-reward groups",
+    )
+    gr.add_argument("--fresh", action="store_true", help="algo tasks: newly generated problems every step")
+    gr.add_argument("--fixed", type=int, default=0, help="sanity check: train on only this many fixed problems")
+    gr.add_argument("--diag", action="store_true", help="log how much each update moves the sampled log-probs")
+    gr.add_argument("--max-new", type=int, help=f"sampled bytes per answer (default {GRPO['max_new']})")
     gr.add_argument(
         "--std-norm", action="store_true", help="divide advantages by the group std (GRPO; default: Dr. GRPO)"
     )

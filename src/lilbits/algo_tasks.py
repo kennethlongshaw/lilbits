@@ -248,3 +248,19 @@ def score(ex: Problem, text: str) -> float:
 
 def reward(ex: Problem, text: str, shaping: bool = True) -> float:
     return credit(ex.prompt, text, ex.entry.get("trace", False)) if shaping else score(ex, text)
+
+
+def fresh(n: int, seed: int, tasks: str = "algo", sizes: dict | None = None, exclude: frozenset = frozenset()):
+    """n new problems (task and size uniform over the set's tasks and `sizes`, TRAIN_SIZES by default) from a seed
+    that no split uses, skipping any prompt in `exclude`: unlimited training data for RL and large eval sets."""
+    trace = tasks == "algo_trace"
+    sizes = sizes or TRAIN_SIZES
+    rng = random.Random(f"fresh/{tasks}/{seed}")
+    out: list[Problem] = []
+    while len(out) < n:
+        t = rng.choice(TASK_SETS[tasks])
+        size = rng.choice(list(sizes[t]))
+        p, a = GEN[t](size, rng, trace)
+        if p not in exclude:
+            out.append(Problem(t, size, p, a, {"trace": trace}))
+    return out

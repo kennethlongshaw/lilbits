@@ -63,7 +63,36 @@ TARGET: dict[str, dict] = {
     "family_relationships": {"min_family_size": 3, "max_family_size": 4},
     **PLAN,
 }
-TASK_SETS = {"easy": TASKS, "plan": PLAN, "target": TARGET}
+# Logic set for the deep benchmark (examples/21_deep_reasoning.py): tasks with a real size knob.
+LOGIC: dict[str, dict] = {  # level 0 (easy)
+    "knights_knaves": {"n_people": 2, "depth_constraint": 2, "width_constraint": 2},
+    "circuit_logic": {"min_terms": 2, "max_terms": 3, "min_inputs": 2, "max_inputs": 3},
+    "mini_sudoku": {"min_empty": 3, "max_empty": 5},
+    "course_schedule": PLAN["course_schedule"],
+}
+# Harder levels of the logic set: logic1 (medium) and logic2 (hard) are the curriculum ladder, logic3 is held out.
+_CS = PLAN["course_schedule"]
+LOGIC1: dict[str, dict] = {
+    "knights_knaves": {"n_people": 3, "depth_constraint": 2, "width_constraint": 2},
+    "circuit_logic": {"min_terms": 4, "max_terms": 4, "min_inputs": 3, "max_inputs": 3},
+    "mini_sudoku": {"min_empty": 6, "max_empty": 8},
+    "course_schedule": {**_CS, "min_num_courses": 6, "max_num_courses": 7, "max_cycle_length": 4},
+}
+LOGIC2: dict[str, dict] = {
+    "knights_knaves": {"n_people": 4, "depth_constraint": 2, "width_constraint": 2},
+    "circuit_logic": {"min_terms": 5, "max_terms": 5, "min_inputs": 4, "max_inputs": 4},
+    "mini_sudoku": {"min_empty": 9, "max_empty": 10},
+    "course_schedule": {**_CS, "min_num_courses": 8, "max_num_courses": 10, "max_cycle_length": 5},
+}
+LOGIC3: dict[str, dict] = {
+    "knights_knaves": {"n_people": 5, "depth_constraint": 2, "width_constraint": 2},
+    "circuit_logic": {"min_terms": 6, "max_terms": 6, "min_inputs": 4, "max_inputs": 4},
+    "mini_sudoku": {"min_empty": 11, "max_empty": 12},
+    "course_schedule": {**_CS, "min_num_courses": 11, "max_num_courses": 13, "max_cycle_length": 6},
+}
+TASK_SETS = {"easy": TASKS, "plan": PLAN, "target": TARGET, "logic": LOGIC, "logic1": LOGIC1, "logic2": LOGIC2,
+             "logic3": LOGIC3}  # fmt: skip
+ROW = "|"  # multi-line answers (mini_sudoku) are kept on one line, rows joined by ROW, so END can stop generation
 # The "hard" split: every task one notch past its training settings (longer words / numbers / lists, bigger graphs,
 # longer paths), to see whether a model learned the procedure or only the training sizes.
 HARD: dict[str, dict] = {
@@ -75,6 +104,9 @@ HARD: dict[str, dict] = {
     "shortest_path": {"min_rows": 5, "max_rows": 5, "min_cols": 5, "max_cols": 5},
     "maze": {"min_dist": 5, "max_dist": 6, "min_grid_size": 7, "max_grid_size": 8},
     "course_schedule": {"min_num_courses": 6, "max_num_courses": 7, "max_cycle_length": 4},
+    "knights_knaves": {"n_people": 3},
+    "circuit_logic": {"min_terms": 4, "max_terms": 4, "min_inputs": 3, "max_inputs": 3},
+    "mini_sudoku": {"min_empty": 6, "max_empty": 8},
     "word_sorting": {"min_words": 5, "max_words": 6},
     "family_relationships": {"min_family_size": 5, "max_family_size": 6},
 }
@@ -125,7 +157,7 @@ def examples(split: str, n_per_task: int, n_test: int = 200, tasks: str = "easy"
             except RuntimeError:  # maze's generator gives up on a few seeds of small grids
                 continue
             q = e["question"].strip()
-            ex = Example(t, q + SEP, str(e["answer"]), e, q)
+            ex = Example(t, q + SEP, str(e["answer"]).replace("\n", ROW), e, q)
             if ex.prompt not in seen:
                 out.append(ex)
     return out
@@ -135,7 +167,7 @@ def score(ex: Example, text: str) -> float:
     """The task's verifier on the generated text up to the first newline (1.0 = right)."""
     tasks = next(k for k, v in TASK_SETS.items() if ex.task in v)
     ds = _datasets("test", 1, tasks)[ex.task]  # score_answer depends only on the entry, not on the dataset
-    return float(ds.score_answer(text.split(END, 1)[0].strip(), ex.entry))
+    return float(ds.score_answer(text.split(END, 1)[0].strip().replace(ROW, "\n"), ex.entry))
 
 
 def reward(ex: Example, text: str, shaping: bool = True) -> float:
