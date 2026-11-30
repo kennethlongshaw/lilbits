@@ -65,6 +65,10 @@ VARIANTS = {
     "overfit10": ({"arch": "hnet", "tasks": "algo", "reads": 1, "limit": 10}, True),
     "pause8": ({"arch": "hnet", "tasks": "algo", "reads": 1, "pause": 8}, True),
     "loop2": ({"arch": "hnet_loop2", "tasks": "algo", "reads": 1}, False),
+    # 4x the SFT steps: does the positive control fire with more training?
+    "base_long": ({"arch": "hnet", "tasks": "algo", "reads": 1, "steps": 4 * STEPS}, True),
+    "trace_long": ({"arch": "hnet", "tasks": "algo_trace", "reads": 1, "steps": 4 * STEPS}, True),
+    "transformer_long": ({"arch": "tf", "tasks": "algo", "reads": 1, "steps": 4 * STEPS}, False),
 }
 
 
@@ -225,9 +229,10 @@ def train(out: Path, variant: str, seed: int, grpo: bool) -> Path:
     opts, _ = VARIANTS[variant]
     ck = out / f"{variant}_s{seed}.pt"
     if not ck.exists():
-        a = argparse.Namespace(src=None, dst=str(ck), scratch=True, steps=STEPS, batch=BATCH, text_frac=0.0,
-                               log_every=1000, no_compile=False, seed=seed, n_per_task=2000, limit=0,
-                               shuffle_answers=False, **opts)  # fmt: skip
+        base = {"src": None, "dst": str(ck), "scratch": True, "steps": STEPS, "batch": BATCH, "text_frac": 0.0,
+                "log_every": 1000, "no_compile": False, "seed": seed, "n_per_task": 2000, "limit": 0,
+                "shuffle_answers": False, "pause": 0}  # fmt: skip
+        a = argparse.Namespace(**(base | opts))
         if variant == "overfit10":
             a.steps = 1500
         ex20.cmd_finetune(a)
@@ -241,11 +246,13 @@ def train(out: Path, variant: str, seed: int, grpo: bool) -> Path:
 
 
 def cmd_run(a) -> None:
+    global STEPS
+    STEPS = a.steps
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     plan = []
     for v in a.only or list(VARIANTS):
-        seeds = a.seeds if v in ("base", "reads2", "trace", "wide") else a.seeds[:1]
+        seeds = a.seeds if v in ("base", "reads2", "trace", "wide", *a.all_seeds) else a.seeds[:1]
         plan += [(v, s, False) for s in seeds]
     if not a.only or "grpo" in a.only:
         plan += [("base", s, True) for s in a.seeds]
@@ -337,6 +344,8 @@ def main() -> None:
     r.add_argument("out")
     r.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     r.add_argument("--only", nargs="+", help=f"variants: {', '.join(VARIANTS)}, grpo")
+    r.add_argument("--steps", type=int, default=STEPS, help="SFT steps per run")
+    r.add_argument("--all-seeds", nargs="*", default=[], help="more variants to run on every seed")
     t = sub.add_parser("table")
     t.add_argument("dir")
     pr = sub.add_parser("probe", help="linear probe for the path-star decision on every checkpoint given")

@@ -1,0 +1,1 @@
+{"ckpt": "runs/21/wide_s0.pt", "test": {"probe_acc": 0.4466666579246521, "model_decision_acc": 0.16}, "hard": {"probe_acc": 0.5199999809265137, "model_decision_acc": 0.055}}

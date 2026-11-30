@@ -1,0 +1,1 @@
+{"ckpt": "runs/21/shuffled_s0.pt", "test": {"probe_acc": 0.4866666793823242, "model_decision_acc": 0.006666666666666667}, "hard": {"probe_acc": 0.5099999904632568, "model_decision_acc": 0.01}}

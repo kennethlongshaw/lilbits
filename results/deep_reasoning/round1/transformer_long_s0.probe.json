@@ -1,0 +1,1 @@
+{"ckpt": "runs/21/transformer_long_s0.pt", "test": {"probe_acc": 0.5133333206176758, "model_decision_acc": 0.15333333333333332}, "hard": {"probe_acc": 0.5, "model_decision_acc": 0.0}}

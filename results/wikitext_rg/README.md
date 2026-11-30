@@ -140,7 +140,7 @@ pretrained 53.1% → 52.9%, at 6.2 ms instead of 3.2 ms per question.
 - The prompts are mostly fixed instructions (path_star: ~400 of 530 bytes), so re-reading spends most of its prefill
   on boilerplate.
 
-Next round (the deep version): a few tasks with one difficulty knob each, generated in a minimal byte format with an
+Next round (the deep version, done: `examples/21_deep_reasoning.py`, results/deep_reasoning): a few tasks with one difficulty knob each, generated in a minimal byte format with an
 exact solver and solution traces; train on sizes 1..n, test on n+1..2n; ceilings first (overfit 10 problems, a wider
 model, a param-matched transformer, trace supervision, pass@k before GRPO); each technique (reads, hidden-state loops,
 GRPO) compared at matched inference cost with 3 seeds and bootstrap intervals, positive and negative controls,

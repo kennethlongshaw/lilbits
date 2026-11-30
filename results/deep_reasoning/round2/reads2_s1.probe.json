@@ -1,0 +1,1 @@
+{"ckpt": "runs/21L/reads2_s1.pt", "test": {"probe_acc": 0.5, "model_decision_acc": 0.36666666666666664}, "hard": {"probe_acc": 0.5149999856948853, "model_decision_acc": 0.105}}

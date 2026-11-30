@@ -1,0 +1,1 @@
+{"ckpt": "runs/21L/pause8_s0.pt", "test": {"probe_acc": 0.5, "model_decision_acc": 0.11333333333333333}, "hard": {"probe_acc": 0.5249999761581421, "model_decision_acc": 0.035}}

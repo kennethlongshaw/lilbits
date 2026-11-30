@@ -1,0 +1,1 @@
+{"ckpt": "runs/21/overfit10_s0.pt", "test": {"probe_acc": 0.5733333230018616, "model_decision_acc": 0.0}, "hard": {"probe_acc": 0.5, "model_decision_acc": 0.0}}

@@ -1,0 +1,1 @@
+{"ckpt": "runs/21L/base_grpo_s0.pt", "test": {"probe_acc": 0.5066666603088379, "model_decision_acc": 0.29333333333333333}, "hard": {"probe_acc": 0.4749999940395355, "model_decision_acc": 0.15}}
