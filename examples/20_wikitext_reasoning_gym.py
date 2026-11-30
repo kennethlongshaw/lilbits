@@ -520,6 +520,13 @@ def cmd_grpo(a) -> dict:
     gp["oversample"] = getattr(a, "oversample", 1) or 1
     kept_frac_sum = 0.0
     gp["epochs"], gp["clip"] = getattr(a, "epochs", 1) or 1, getattr(a, "clip", 0.2) or 0.2
+    # --kl beta: per-byte KL(policy || frozen start checkpoint), k3 estimator on the sampled bytes, against collapse
+    gp["kl"] = getattr(a, "kl", 0.0) or 0.0
+    ref = None
+    if gp["kl"]:
+        ref = load(a.src)[0].to(dev).eval()
+        for q in ref.parameters():
+            q.requires_grad_(False)
     tm = taskmod(gp["tasks"])
     END, reward = tm.END, tm.reward
     gp["n_per_task"] = prev.get("n_per_task", FT["n_per_task"])
@@ -625,7 +632,7 @@ def cmd_grpo(a) -> dict:
                     before = seq_logprob(logits_fn, buf[:micro, :T], mask[:micro, : T - 1])
             # --epochs K: K update passes over the same rollouts, each byte's probability ratio to the first pass
             # clipped to 1 +- --clip (PPO), so reuse cannot overshoot; K = 1 is plain on-policy GRPO
-            old, wts = {}, {}
+            old, wts, ref_tl, kl_sum = {}, {}, {}, 0.0
             for epoch in range(gp["epochs"]):
                 opt.zero_grad(set_to_none=True)
                 for c in range(0, len(exs), micro):
@@ -634,6 +641,9 @@ def cmd_grpo(a) -> dict:
                     tl = token_logprob(logits_fn, buf[sl, :T]) * mk
                     if epoch == 0:
                         old[c] = tl.detach()
+                        if ref is not None:
+                            with torch.no_grad():
+                                ref_tl[c] = token_logprob(lambda x: ref(x)[0], buf[sl, :T]) * mk
                         w = torch.ones(tl.shape[0], device=dev)
                         if sampler is not None:  # fp32 / W8A8 sequence probability, for the quantized sampler
                             w = (tl.detach().sum(1) - lp_eng[sl]).exp().clamp(max=2.0)
@@ -644,7 +654,13 @@ def cmd_grpo(a) -> dict:
                     obj = torch.minimum(ratio * A, ratio.clamp(1 - gp["clip"], 1 + gp["clip"]) * A) * mk
                     # norm "seq": each answer's sum / its length (GRPO); "token": / max_new for every answer (Dr. GRPO)
                     den = lengths[sl] if gp["norm"] == "seq" else gp["max_new"]
-                    (-(obj.sum(1) / den).sum() / len(exs)).backward()
+                    loss = -(obj.sum(1) / den).sum() / len(exs)
+                    if ref is not None:
+                        d = ref_tl[c] - tl
+                        kl = (d.exp() - d - 1) * mk
+                        loss = loss + gp["kl"] * (kl.sum(1) / den).sum() / len(exs)
+                        kl_sum += float(kl.sum().detach()) / max(1.0, float(mask.sum()))
+                    loss.backward()
                 gnorm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))
                 opt.step()
             rg = r.view(-1, gp["group"])
@@ -652,7 +668,7 @@ def cmd_grpo(a) -> dict:
             for e, x in zip(exs, r.tolist(), strict=True):
                 per_task.setdefault(e.task, []).append(x)
             info = {"reward": r.mean().item(), "zero_signal_groups": float((rg.std(1) < 1e-6).float().mean()),
-                    "kept_groups": len(exs) // gp["group"],
+                    "kept_groups": len(exs) // gp["group"], "kl_per_byte": kl_sum / gp["epochs"],
                     "reward_by_task": {t: round(sum(v) / len(v), 3) for t, v in per_task.items()},
                     "adv_abs": float(adv.abs().mean()), "grad_norm": gnorm,
                     "nll_per_byte": float(-(lp_eng.sum() if sampler is not None else 0) / mask.sum())}  # fmt: skip
@@ -968,6 +984,7 @@ def main() -> None:
     gr.add_argument("--rollouts", default="torch", choices=["torch", "engine"],
                     help="engine: sample on the Rust engine in CPU worker processes, train on the GPU")  # fmt: skip
     gr.add_argument("--workers", type=int, default=16, help="engine rollout processes (one core each)")
+    gr.add_argument("--kl", type=float, default=0.0, help="KL penalty to the starting checkpoint (k3, per byte)")
     gr.add_argument("--epochs", type=int, default=1, help="update passes per rollout batch (PPO-clipped)")
     gr.add_argument("--clip", type=float, default=0.2, help="PPO ratio clip")
     gr.add_argument("--norm", default="seq", choices=["seq", "token"], help="loss scaling (see cmd_grpo)")
