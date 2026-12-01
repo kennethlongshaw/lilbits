@@ -577,6 +577,38 @@ def cmd_compare(a) -> dict:
     return res
 
 
+def cmd_grow(a) -> None:
+    """Add GDN blocks to the H-Net's main network (it runs once per patch, so each block costs ~1/6 of a per-byte
+    block at decode): a new block after each existing one, initialized near the identity: its mixer output and MLP
+    down projections are their random init times --init-noise (0: exactly zero), so the grown model computes almost
+    exactly what the old one did, while every weight in the new block gets gradient from the first step."""
+    model, ck = ex20.load(a.src)
+    cfg = dict(ck["cfg"])
+    old_n = cfg["n_main"]
+    cfg["n_main"] = old_n * 2
+    grown = ex20.build(cfg)
+    sd_old, sd_new = model.state_dict(), grown.state_dict()
+    for k in sd_new:
+        if k.startswith("main."):
+            i, rest = int(k.split(".")[1]), k.split(".", 2)[2]
+            if i % 2 == 0:  # an old block, in its old order
+                sd_new[k] = sd_old[f"main.{i // 2}.{rest}"].clone()
+            elif rest in ("mixer.o.weight", "mlp.down.weight"):  # near-identity: the block's output is tiny noise
+                sd_new[k] = sd_new[k] * a.init_noise
+        else:
+            sd_new[k] = sd_old[k].clone()
+    grown.load_state_dict(sd_new)
+    grown.eval()
+    x = torch.tensor([list(W.test_set(0)[0].question.encode())])
+    with torch.no_grad():
+        diff = (grown(x)[0] - model(x)[0]).abs().max().item()
+    n_old, n_new = (sum(p.numel() for p in m.parameters()) for m in (model, grown))
+    cfg["grown"] = {"from": a.src, "n_main": [old_n, cfg["n_main"]], "params": [n_old, n_new], "max_logit_diff": diff,
+                    "init_noise": a.init_noise}  # fmt: skip
+    torch.save({"cfg": cfg, "state": grown.state_dict(), "step": ck.get("step", 0), "log": ck.get("log", [])}, a.out)
+    print(json.dumps({"grown": a.out, **cfg["grown"]}), flush=True)
+
+
 STAGES = (("s1", "1 pretrain"), ("s2", "2 mid-train (long context)"), ("s3a", "3a instruct + general tools"),
           ("s3b", "3b check-tool SFT"), ("s4", "4 GRPO"))  # fmt: skip
 
@@ -680,6 +712,10 @@ def main() -> None:
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
+    gw = sub.add_parser("grow", help="double the H-Net main network's depth with identity-initialized blocks")
+    gw.add_argument("src")
+    gw.add_argument("out")
+    gw.add_argument("--init-noise", type=float, default=0.01, help="scale of the new blocks' output projections")
     pp = sub.add_parser("pipeline", help="stages 1-4 in order, then the summary table")
     pp.add_argument("out")
     sm = sub.add_parser("summary", help="the summary table of a pipeline directory")
@@ -691,7 +727,7 @@ def main() -> None:
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
     cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
-            "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary}  # fmt: skip
+            "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow}  # fmt: skip
     cmds[a.cmd](a)
 
 
