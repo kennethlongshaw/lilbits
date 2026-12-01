@@ -1,0 +1,415 @@
+"""The shared world of the micro agent pipeline (examples/22_agent_pipeline.py): every stage reads from here.
+
+Four Reasoning Gym logic tasks at four levels (lilbits.rg_tasks: logic = L0 ... logic3 = L3; L3 is never trained
+on). For each problem this module derives, from Reasoning Gym's own metadata:
+
+    prose(e)        world prose for pretraining: the problem's setup as statements, no question, no answer
+    solution(e)     (trace, witness, answer): a solver-written worked solution in computable order, the witness the
+                    tool checks, and the final answer in Reasoning Gym's own format
+    check(e, w)     the tool: "ok" or "<n> broken" for a witness (an assignment of roles, a filled grid, a course
+                    order or cycle, the circuit's term values). It checks the witness, never the final answer, so
+                    it cannot be used as an answer oracle on yes/no tasks.
+    wrong_witness   a plausible wrong witness (for SFT episodes that fix a first attempt after `check`)
+    episode(e)      a chat episode as (bytes, trained mask): user question, assistant trace + tool call, tool
+                    result, assistant answer; optionally a wrong first attempt that `check` catches
+    midtrain(e)     the plain worked-solution format of stage 2 (no chat bytes)
+    score(e, text)  the Reasoning Gym verifier on a final answer
+
+Chat bytes: USER 0x01, ASSISTANT 0x02, CALL 0x03 (an assistant turn that ends in a tool call), RESULT 0x04,
+END 0x05 (end of every turn). The model is trained on assistant bytes only.
+"""
+
+from __future__ import annotations
+
+import itertools
+import random
+import re
+import warnings
+from dataclasses import dataclass
+from functools import cache
+
+USER, ASSISTANT, CALL, RESULT, END = "\x01", "\x02", "\x03", "\x04", "\x05"
+LEVELS = ("logic", "logic1", "logic2", "logic3")  # L0 .. L3
+TASKS = ("knights_knaves", "circuit_logic", "mini_sudoku", "course_schedule")
+SEED = {"prose": 100, "train": 200, "test": 300}  # disjoint generator seeds per use (x 1000 + level x 10 + task)
+
+
+@dataclass(frozen=True)
+class Problem:
+    task: str
+    level: int
+    question: str
+    answer: str  # Reasoning Gym's answer, one line (sudoku rows joined by " | " -> see rg_tasks.ROW)
+    entry: dict
+
+
+def _make(task: str, level: int, n: int, seed: int):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        import reasoning_gym as rg
+
+        from lilbits.rg_tasks import TASK_SETS
+
+        return rg.create_dataset(task, size=n, seed=seed, **TASK_SETS[LEVELS[level]][task])
+
+
+def problems(use: str, level: int, n_per_task: int, block: int = 0) -> list[Problem]:
+    """n_per_task problems per task at one level. `use` picks the seed range (prose / train / test); `block` gives
+    fresh disjoint batches for the same use (stage 4 draws a new block every step)."""
+    out = []
+    for t_i, task in enumerate(TASKS):
+        seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block
+        ds = _make(task, level, n_per_task, seed)
+        for i in range(len(ds)):
+            try:
+                e = ds[i]
+            except RuntimeError:
+                continue
+            out.append(Problem(task, level, e["question"].strip(), str(e["answer"]).replace("\n", " | "), e))
+    return out
+
+
+@cache
+def test_set(level: int, n_per_task: int = 100) -> tuple[Problem, ...]:
+    return tuple(problems("test", level, n_per_task))
+
+
+# --- per-task logic ---------------------------------------------------------------------------------------------
+
+
+def _kk_eval(st, roles) -> bool:
+    op = st[0]
+    if op == "telling-truth":
+        return roles[st[1]]
+    if op == "lying":
+        return not roles[st[1]]
+    if op == "not":
+        return not _kk_eval(st[1], roles)
+    if op == "and":
+        return all(_kk_eval(s, roles) for s in st[1:])
+    if op == "or":
+        return any(_kk_eval(s, roles) for s in st[1:])
+    if op == "->":
+        return (not _kk_eval(st[1], roles)) or _kk_eval(st[2], roles)
+    if op == "<=>":
+        return _kk_eval(st[1], roles) == _kk_eval(st[2], roles)
+    raise KeyError(op)
+
+
+def _kk_broken(md, roles) -> int:
+    """People whose statement's truth does not match their role (a knight lying or a knave telling the truth)."""
+    return sum(_kk_eval(st, roles) != roles[i] for i, st in enumerate(md["statements"]))
+
+
+def _kk_witness(md, roles) -> str:
+    t = md["knight_knave_terms"]
+    return ", ".join(f"{n} {t['knight'] if r else t['knave']}" for n, r in zip(md["names"], roles, strict=True))
+
+
+def _kk_parse(md, w: str):
+    t = md["knight_knave_terms"]
+    roles = []
+    for n in md["names"]:
+        m = re.search(re.escape(n) + r"\s+(?:is\s+)?(?:an?\s+)?(\w+)", w)
+        if not m or m.group(1) not in (t["knight"], t["knave"]):
+            return None
+        roles.append(m.group(1) == t["knight"])
+    return roles
+
+
+def _circ_terms(md):
+    """[(op, [(input, negated), ...])] from the term strings (every term has at least 2 inputs here)."""
+    out = []
+    for s in md["term_strings"]:
+        op = next(o for o in ("&", "↑", "⊕") if o in s)
+        out.append((op, [(p.rstrip("'"), p.endswith("'")) for p in s.split(op)]))
+    return out
+
+
+def _circ_values(md) -> list[int]:
+    a, vals = md["assignments"], []
+    for op, lits in _circ_terms(md):
+        v = [a[x] ^ int(neg) for x, neg in lits]
+        vals.append(int(all(v)) if op == "&" else int(not all(v)) if op == "↑" else sum(v) % 2)
+    return vals
+
+
+def _sudoku_grid(text: str):
+    rows = [r.split() for r in text.replace("\n", "|").split("|") if r.strip()]
+    if len(rows) != 4 or any(len(r) != 4 or not all(c in "1234" for c in r) for r in rows):
+        return None
+    return [[int(c) for c in r] for r in rows]
+
+
+def _sudoku_broken(md, g) -> int:
+    """Wrong given cells + duplicate pairs in rows, columns and 2x2 boxes."""
+    bad = sum(md["puzzle"][r][c] not in (0, g[r][c]) for r in range(4) for c in range(4))
+    groups = [[(r, c) for c in range(4)] for r in range(4)] + [[(r, c) for r in range(4)] for c in range(4)]
+    groups += [[(r, c) for r in (br, br + 1) for c in (bc, bc + 1)] for br in (0, 2) for bc in (0, 2)]
+    for grp in groups:
+        vals = [g[r][c] for r, c in grp]
+        bad += len(vals) - len(set(vals))
+    return bad
+
+
+def _course_order(md):
+    """Kahn's algorithm: the order it takes courses in, and the courses left stuck (a cycle) when it cannot finish."""
+    n = len(md["courses"])
+    need = {c: set() for c in range(n)}
+    for a, b in md["prerequisites"]:
+        need[a].add(b)
+    order, done = [], set()
+    while True:
+        ready = sorted(c for c in range(n) if c not in done and need[c] <= done)
+        if not ready:
+            break
+        order.append(ready[0])
+        done.add(ready[0])
+    return order, sorted(set(range(n)) - done)
+
+
+def _course_cycle(md, stuck: list[int]) -> list[int]:
+    need = {}
+    for a, b in md["prerequisites"]:
+        need.setdefault(a, []).append(b)
+    cur, path = stuck[0], []
+    while cur not in path:
+        path.append(cur)
+        cur = next(b for b in need.get(cur, []) if b in stuck)
+    return [*path[path.index(cur) :], cur]
+
+
+# --- the interface ----------------------------------------------------------------------------------------------
+
+
+def prose(p: Problem) -> str:
+    """The setup as statements: the question text without its asking and formatting sentences."""
+    q = p.question
+    if p.task == "knights_knaves":
+        return q.split(" So who is")[0]
+    if p.task == "circuit_logic":
+        return q.split("What is the final output?")[0].strip()
+    if p.task == "mini_sudoku":
+        return q.split("Format your response")[0].strip()
+    return q.split("Return True if")[0].strip()
+
+
+def solution(p: Problem) -> tuple[str, str, str]:
+    md = p.entry["metadata"]
+    if p.task == "knights_knaves":
+        names = md["names"]
+        lines = []
+        for roles in itertools.product((True, False), repeat=len(names)):
+            k = _kk_broken(md, list(roles))
+            code = "".join("K" if r else "N" for r in roles)
+            lines.append(f"{code} {'ok' if k == 0 else 'x'}")
+        roles = list(md["solution"])
+        return "cases " + " ".join(lines), _kk_witness(md, roles), p.answer
+    if p.task == "circuit_logic":
+        vals, a = _circ_values(md), md["assignments"]
+        parts = []
+        for (op, lits), v in zip(_circ_terms(md), vals, strict=True):
+            ins = op.join(f"{a[x] ^ int(neg)}" for x, neg in lits)
+            parts.append(f"{op.join(x + (chr(39) if neg else '') for x, neg in lits)}={ins}={v}")
+        trace = "; ".join(parts) + f"; {md['final_gate']} of {' '.join(map(str, vals))}"
+        witness = " ".join(f"t{i + 1}={v}" for i, v in enumerate(vals))
+        return trace, witness, p.answer
+    if p.task == "mini_sudoku":
+        g = [row[:] for row in md["puzzle"]]
+        steps = []
+        while any(0 in r for r in g):  # fill the most constrained empty cell next
+            best = None
+            for r, c in itertools.product(range(4), range(4)):
+                if g[r][c]:
+                    continue
+                box = {g[i][j] for i in range(r // 2 * 2, r // 2 * 2 + 2) for j in range(c // 2 * 2, c // 2 * 2 + 2)}
+                opts = {1, 2, 3, 4} - set(g[r]) - {g[i][c] for i in range(4)} - box
+                if best is None or len(opts) < len(best[2]):
+                    best = (r, c, opts)
+            r, c, _ = best
+            g[r][c] = md["solution"][r][c]
+            steps.append(f"r{r + 1}c{c + 1}={g[r][c]}")
+        witness = " | ".join(" ".join(map(str, row)) for row in g)
+        return " ".join(steps), witness, p.answer
+    order, stuck = _course_order(md)
+    if not stuck:
+        return "take " + " ".join(map(str, order)), "order " + " ".join(map(str, order)), p.answer
+    cyc = _course_cycle(md, stuck)
+    return (f"take {' '.join(map(str, order))}; stuck {' '.join(map(str, stuck))}", "cycle " +
+            " ".join(map(str, cyc)), p.answer)  # fmt: skip
+
+
+def check(p: Problem, witness: str) -> str:
+    """The tool. Returns "ok" when the witness satisfies every rule, else "<n> broken" ("bad format" if it does not
+    parse). It judges the witness, not the final answer."""
+    md, w = p.entry["metadata"], witness.strip()
+    if p.task == "knights_knaves":
+        roles = _kk_parse(md, w)
+        if roles is None:
+            return "bad format"
+        k = _kk_broken(md, roles)
+    elif p.task == "circuit_logic":
+        got = dict(re.findall(r"t(\d+)=([01])", w))
+        vals = _circ_values(md)
+        if len(got) != len(vals):
+            return "bad format"
+        k = sum(int(got.get(str(i + 1), -1)) != v for i, v in enumerate(vals))
+    elif p.task == "mini_sudoku":
+        g = _sudoku_grid(w)
+        if g is None:
+            return "bad format"
+        k = _sudoku_broken(md, g)
+    else:
+        n, prereq = len(md["courses"]), md["prerequisites"]
+        nums = [int(x) for x in re.findall(r"\d+", w)]
+        if w.startswith("order"):
+            if sorted(nums) != list(range(n)):
+                return "bad format"
+            pos = {c: i for i, c in enumerate(nums)}
+            k = sum(pos[b] > pos[a] for a, b in prereq)
+        elif w.startswith("cycle"):
+            if len(nums) < 3 or nums[0] != nums[-1]:
+                return "bad format"
+            edges = {(a, b) for a, b in prereq}
+            k = sum((x, y) not in edges for x, y in itertools.pairwise(nums))
+        else:
+            return "bad format"
+    return "ok" if k == 0 else f"{k} broken"
+
+
+def wrong_witness(p: Problem, rng: random.Random) -> str | None:
+    """A plausible wrong witness that `check` rejects (None if none is found quickly)."""
+    md = p.entry["metadata"]
+    for _ in range(20):
+        if p.task == "knights_knaves":
+            roles = list(md["solution"])
+            i = rng.randrange(len(roles))
+            roles[i] = not roles[i]
+            w = _kk_witness(md, roles)
+        elif p.task == "circuit_logic":
+            vals = _circ_values(md)
+            i = rng.randrange(len(vals))
+            vals[i] ^= 1
+            w = " ".join(f"t{j + 1}={v}" for j, v in enumerate(vals))
+        elif p.task == "mini_sudoku":
+            g = [row[:] for row in md["solution"]]
+            empties = [(r, c) for r in range(4) for c in range(4) if md["puzzle"][r][c] == 0]
+            (r1, c1), (r2, c2) = rng.sample(empties, 2) if len(empties) > 1 else (empties[0], empties[0])
+            g[r1][c1], g[r2][c2] = g[r2][c2], g[r1][c1]
+            w = " | ".join(" ".join(map(str, row)) for row in g)
+        else:
+            order, stuck = _course_order(md)
+            if stuck:  # claim an order anyway
+                w = "order " + " ".join(map(str, rng.sample(range(len(md["courses"])), len(md["courses"]))))
+            else:
+                o = order[:]
+                i = rng.randrange(len(o) - 1)
+                o[i], o[i + 1] = o[i + 1], o[i]
+                w = "order " + " ".join(map(str, o))
+        if check(p, w) not in ("ok", "bad format"):
+            return w
+    return None
+
+
+def midtrain(p: Problem) -> tuple[str, str]:
+    """Stage 2 format: (prompt, completion) = (question + "\\n", trace + witness + answer)."""
+    trace, witness, answer = solution(p)
+    return p.question + "\n", f"Work: {trace}\nCheck: {witness}\nAnswer: {answer}\n"
+
+
+def episode(p: Problem, rng: random.Random | None = None, wrong_first: bool = False) -> tuple[bytes, list[bool]]:
+    """A chat episode as bytes and a per-byte mask of the bytes to train on (assistant turns only)."""
+    trace, witness, answer = solution(p)
+    turns = [(USER + p.question + END, False)]
+    bad = wrong_witness(p, rng) if wrong_first and rng is not None else None
+    if bad is not None:  # a quick guess without working, which the tool rejects; then the worked fix
+        turns += [(ASSISTANT + "Guess" + CALL + bad + END, True), (RESULT + check(p, bad) + END, False)]
+    turns += [(ASSISTANT + ("Fix: " if bad is not None else "Work: ") + trace + CALL + witness + END, True),
+              (RESULT + check(p, witness) + END, False),
+              (ASSISTANT + answer + END, True)]  # fmt: skip
+    data, mask = b"", []
+    for text, train in turns:
+        b = text.encode()
+        data += b
+        mask += [train] * len(b)
+    return data, mask
+
+
+def score(p: Problem, answer: str) -> float:
+    """Reasoning Gym's verifier on a final answer (1.0 = right)."""
+    from lilbits.rg_tasks import Example
+    from lilbits.rg_tasks import score as rg_score
+
+    return rg_score(Example(p.task, p.question, p.answer, p.entry, p.question), answer.replace(" | ", "|"))
+
+
+def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: bool = True, rng=None) -> dict:
+    """Play one episode on the Rust engine (FusedLM / FusedHNet): the user turn, then assistant turns; a turn that
+    ends in CALL is a tool call, whose witness goes to `check` and whose result is fed back before the next
+    assistant turn. Returns the final answer (None if the episode never gave one), the tool calls made, whether the
+    format held, and the bytes generated."""
+    import numpy as np
+
+    lm.reset()
+    logits = lm.prefill(list((USER + p.question + END + ASSISTANT).encode()))
+    calls, gen, turn, valid = [], 0, b"", True
+    while gen < max_new:
+        if greedy:
+            b = int(logits.argmax())
+        else:
+            z = logits.astype(np.float64)
+            z = np.exp(z - z.max())
+            b = int(rng.choice(256, p=z / z.sum()))
+        gen += 1
+        if b == ord(END):  # a final answer turn
+            text = turn.decode("utf-8", errors="replace")
+            if CALL in text:
+                valid = False
+            return {"answer": text, "calls": calls, "valid": valid, "gen_bytes": gen}
+        if b == ord(CALL):  # the tool call's witness follows, up to END
+            w = b""
+            while gen < max_new:
+                logits = lm.prefill([ord(CALL)] if not w else [w[-1]])
+                c = int(logits.argmax()) if greedy else None
+                if c is None:
+                    z = logits.astype(np.float64)
+                    z = np.exp(z - z.max())
+                    c = int(rng.choice(256, p=z / z.sum()))
+                gen += 1
+                if c == ord(END):
+                    break
+                w += bytes([c])
+            witness = w.decode("utf-8", errors="replace")
+            result = check(p, witness) if len(calls) < max_calls else "no calls left"
+            calls.append((witness, result))
+            logits = lm.prefill(list((END + RESULT + result + END + ASSISTANT).encode()))
+            turn = b""
+            continue
+        turn += bytes([b])
+        logits = lm.prefill([b])
+    return {"answer": None, "calls": calls, "valid": False, "gen_bytes": gen}
+
+
+RULES = {
+    "knights_knaves": "On these islands every inhabitant is one of two kinds. One kind always tells the truth and the "
+    "other always lies. A statement made by a truth-teller is true; a statement made by a liar is false. To find who "
+    "is which, suppose a kind for each person and keep the case where every statement fits its speaker.",
+    "circuit_logic": "A logic circuit combines inputs through gates. AND is 1 only when all its inputs are 1. NAND is "
+    "the opposite of AND. XOR is 1 when an odd number of inputs are 1. OR is 1 when any input is 1, and NOR is its "
+    "opposite. A mark after an input, like A', negates it. Each term is computed first, then the final gate.",
+    "mini_sudoku": "A 4x4 mini sudoku has rows, columns and four 2x2 boxes. Each must contain 1, 2, 3 and 4 exactly "
+    "once. A cell is forced when only one number fits its row, column and box.",
+    "course_schedule": "A pair (a, b) means course b must be taken before course a. All courses can be finished "
+    "exactly when the prerequisites contain no cycle: take any course whose prerequisites are done, and repeat.",
+}
+
+
+def prose_corpus(n_per_task: int, levels=(0, 1, 2)) -> str:
+    """World prose for pretraining: each task's rules primer, then problem setups as statements (no questions,
+    no answers), from the prose seeds at the trained levels (level 3 stays unseen)."""
+    parts = []
+    for lv in levels:
+        for p in problems("prose", lv, n_per_task):
+            parts.append(RULES[p.task])
+            parts.append(prose(p))
+    return "\n\n".join(parts)
