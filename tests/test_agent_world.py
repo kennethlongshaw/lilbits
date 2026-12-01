@@ -66,3 +66,23 @@ def test_run_episode_executes_the_tool(probs):
     out = W.run_episode(lm, p)
     assert out["answer"] == answer and out["valid"]
     assert out["calls"] == [(witness, "ok")]
+
+
+def test_rollout_records_generated_bytes_and_runs_the_tool(probs):
+    p = probs[0]
+    _, witness, answer = W.solution(p)
+    script = (W.CALL + witness + W.END + answer + W.END).encode()
+    lm = ScriptLM(script)
+    lm.prefill = lambda toks, lm=lm: _peaked(lm)
+    out = W.rollout(lm, p, np.random.default_rng(0))
+    assert out["answer"] == answer and out["calls"] == [(witness, "ok")] and out["valid"]
+    gen = bytes(b for b, m in zip(out["seq"], out["mask"]) if m)
+    assert gen == script and out["lp"] > -1e-3
+    assert (W.RESULT + "ok" + W.END + W.ASSISTANT).encode() in out["seq"]
+
+
+def _peaked(lm):
+    lg = np.full(256, -50.0, np.float32)
+    lg[lm.script[min(lm.i, len(lm.script) - 1)]] = 50.0
+    lm.i += 1
+    return lg

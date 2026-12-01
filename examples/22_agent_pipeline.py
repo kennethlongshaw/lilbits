@@ -304,8 +304,8 @@ def print_levels(name: str, ev: dict, metric: str = "acc") -> None:
     print(f"  {'task mean':16s} " + " / ".join(f"{100 * x:3.0f}" for x in means), flush=True)
 
 
-S3 = {"steps": 3000, "rows": 64, "max_bytes": 65536, "lr": 1e-3, "wd": 0.01, "n_per_task": 3000, "wrong_first": 0.3,
-      "replay": 0.0, "gate": 0.2, "seed": 1}  # fmt: skip
+S3 = {"steps": 1500, "instruct_frac": 0.3, "rows": 64, "max_bytes": 65536, "lr": 1e-3, "wd": 0.01,
+      "n_per_task": 3000, "wrong_first": 0.3, "replay": 0.0, "gate": 0.2, "seed": 1}  # fmt: skip
 
 
 def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_task: int = 25) -> dict:
@@ -330,6 +330,21 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
                 r["parsed"].extend(float(res_ != "bad format") for _, res_ in o["calls"])
                 if o["calls"] and o["calls"][0][1] != "ok":
                     r["fixed"].append(float(ok))
+        for lv in range(4):  # instruction following: questions about the setup, answered from the prompt
+            for p in W.test_set(lv, n_per_task)[::4]:
+                for q, ans in W.instruct_pairs(p):
+                    lm.reset()
+                    logits = lm.prefill(list((W.USER + q + W.END + W.ASSISTANT).encode()))
+                    out = bytearray()
+                    while len(out) < 80:
+                        b = int(logits.argmax())
+                        if b == ord(W.END):
+                            break
+                        out.append(b)
+                        logits = lm.prefill([b])
+                    res[f"{p.task}/L{lv}"].setdefault("instruct", []).append(
+                        float(out.decode("utf-8", "replace") == ans)
+                    )
         rng = np.random.default_rng(0)
         for lv in range(3):
             per: dict = {}
@@ -352,9 +367,10 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
 
 
 def cmd_sft(a) -> dict:
-    """Stage 3: chat episodes with worked solutions and the check tool (assistant bytes trained), levels L0 -> L2
-    with the smooth curriculum (L3 held out); 30% of episodes start with a guess the tool rejects.
-    --scratch: the skip control (no stages 1-2)."""
+    """Stage 3, instruct + tool-call SFT (assistant bytes trained), levels L0 -> L2 with the smooth curriculum, L3
+    held out: 30% instruction episodes about a problem's setup answered from the prompt, 70% tool-call episodes
+    (candidate witness -> check -> answer in the user's format, or a new candidate after `n broken`), no worked
+    solutions. --worked: the first version (worked-solution episodes). --scratch: the skip control."""
     import random
 
     dev = ex20.device()
@@ -371,8 +387,13 @@ def cmd_sft(a) -> dict:
         hp["wrong_first"] = a.wrong_first
     rng = random.Random(hp["seed"])
     t = time.perf_counter()
-    levels = [[W.episode(p, rng, wrong_first=rng.random() < hp["wrong_first"])
-               for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+    if getattr(a, "worked", False):  # the first version: worked-solution episodes (task skill taught by SFT)
+        levels = [[W.episode(p, rng, wrong_first=rng.random() < hp["wrong_first"])
+                   for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+    else:  # instruct + tool-call episodes: the protocol, no worked solutions (task skill is left to GRPO)
+        levels = [[W.instruct_episode(p, rng) if rng.random() < hp["instruct_frac"] else W.tool_episode(p, rng)
+                   for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+        hp["kind"] = "instruct + tool calls"
     if getattr(a, "self_fix", None):  # self-correction episodes from that model's own failed first attempts
         import numpy as np  # noqa: F401
 
@@ -400,11 +421,142 @@ def cmd_sft(a) -> dict:
 
 def report_agent(ckpt: str, name: str) -> dict:
     ev = engine_eval_agent(ckpt)
-    for metric in ("acc", "valid", "parsed", "fixed", "pass@k"):
+    for metric in ("acc", "valid", "parsed", "fixed", "pass@k", "instruct"):
         print_levels(f"{name} {metric}", ev, metric)
     print(f"  engine: {ev['_us_per_episode']:.0f} µs / episode, {ev['_calls_per_episode']:.2f} tool calls / episode",
           flush=True)  # fmt: skip
     return ev
+
+
+# --- stage 4: GRPO on agent episodes ---------------------------------------------------------------------------
+
+S4 = {"steps": 200, "prompts": 32, "group": 16, "oversample": 4, "lr": 1e-4, "wd": 0.0, "epochs": 2, "clip": 0.2,
+      "kl": 0.02, "max_new": 400, "call_cost": 0.05, "micro_bytes": 65536, "workers": 16}  # fmt: skip
+
+
+def agent_reward(p, o: dict, call_cost: float) -> float:
+    """1 if the final answer passes the Reasoning Gym verifier, else 0; minus call_cost per tool call; 0 for an
+    episode that never gave an answer (broken format or out of bytes)."""
+    if o["answer"] is None:
+        return 0.0
+    return float(W.score(p, o["answer"]) >= 1.0) - call_cost * len(o["calls"])
+
+
+def cmd_grpo(a) -> dict:
+    """Stage 4: GRPO on agent episodes sampled on the Rust engine with the real tool (CPU workers), fresh problems
+    every step at L0-L2, dynamic sampling (only groups with mixed rewards), centered advantages, PPO-clipped passes,
+    KL to the stage 3 model, byte-budgeted micro-batches on the GPU."""
+    from lilbits.inference import fused_hnet
+
+    dev = ex20.device()
+    model, ck = ex20.load(a.src)
+    cfg = ck["cfg"]
+    model = model.to(dev).train()
+    ref = ex20.load(a.src)[0].to(dev).eval()
+    for q in ref.parameters():
+        q.requires_grad_(False)
+    hp = {**S4, "steps": a.steps or S4["steps"]}
+    sampler = W.AgentSampler(cfg, hp["workers"])
+    opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"])
+    fn = lambda x: model(x)[0]
+    tlp = lambda f, x: f(x[:, :-1]).float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
+    log, sample_s = [], 0.0
+    per_level = max(1, math.ceil(hp["prompts"] * hp["oversample"] / 12))
+    torch.cuda.reset_peak_memory_stats()
+    with Meter() as mt, ex20.GpuPower() as pw:
+        t0 = time.perf_counter()
+        for step in range(1, hp["steps"] + 1):
+            probs = [p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + step)]
+            ts = time.perf_counter()
+            sampler.update(fused_hnet.export(model, "w8a8"))
+            outs = sampler.sample(probs, hp["group"], step, max_new=hp["max_new"])
+            sample_s += time.perf_counter() - ts
+            G = hp["group"]
+            rew = [agent_reward(probs[i // G], o, hp["call_cost"]) for i, o in enumerate(outs)]
+            right = [float(o["answer"] is not None and W.score(probs[i // G], o["answer"]) >= 1.0)
+                     for i, o in enumerate(outs)]  # fmt: skip
+            keep = [i for i in range(len(probs)) if max(rew[i * G : (i + 1) * G]) > min(rew[i * G : (i + 1) * G])]
+            keep = keep[: hp["prompts"]]
+            row = {"step": step, "reward": sum(rew) / len(rew), "right": sum(right) / len(right),
+                   "calls": sum(len(o["calls"]) for o in outs) / len(outs), "kept_groups": len(keep)}  # fmt: skip
+            if keep:
+                sel = [i * G + j for i in keep for j in range(G)]
+                r = torch.tensor([rew[i] for i in sel], device=dev).view(-1, G)
+                adv = (r - r.mean(1, keepdim=True)).flatten()
+                seqs = [outs[i] for i in sel]
+                T = max(len(o["seq"]) for o in seqs)
+                buf = torch.zeros(len(seqs), T, dtype=torch.long)
+                msk = torch.zeros(len(seqs), T - 1)
+                for k, o in enumerate(seqs):
+                    buf[k, : len(o["seq"])] = torch.tensor(list(o["seq"]))
+                    msk[k, : len(o["seq"]) - 1] = torch.tensor(o["mask"][1:], dtype=torch.float)
+                buf, msk = buf.to(dev), msk.to(dev)
+                lp_eng = torch.tensor([o["lp"] for o in seqs], device=dev)
+                lengths = msk.sum(1).clamp_min(1)
+                micro = max(1, hp["micro_bytes"] // T)
+                old, wts, refl, kl_sum = {}, {}, {}, 0.0
+                for epoch in range(hp["epochs"]):
+                    opt.zero_grad(set_to_none=True)
+                    for c in range(0, len(seqs), micro):
+                        sl = slice(c, c + micro)
+                        mk = msk[sl]
+                        tl = tlp(fn, buf[sl]) * mk
+                        if epoch == 0:
+                            old[c] = tl.detach()
+                            wts[c] = (tl.detach().sum(1) - lp_eng[sl]).exp().clamp(max=2.0)
+                            with torch.no_grad():
+                                refl[c] = tlp(lambda x: ref(x)[0], buf[sl]) * mk
+                        ratio = (tl - old[c]).exp()
+                        A = (adv[sl] * wts[c])[:, None]
+                        obj = torch.minimum(ratio * A, ratio.clamp(1 - hp["clip"], 1 + hp["clip"]) * A) * mk
+                        d = refl[c] - tl
+                        kl = (d.exp() - d - 1) * mk
+                        loss = (-(obj.sum(1) / lengths[sl]) + hp["kl"] * kl.sum(1) / lengths[sl]).sum() / len(seqs)
+                        loss.backward()
+                        kl_sum += float(kl.sum().detach())
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    opt.step()
+                row["kl_per_byte"] = kl_sum / hp["epochs"] / float(msk.sum())
+            row["s"], row["sample_s"] = time.perf_counter() - t0, sample_s
+            log.append(row)
+            if step % a.log_every == 0 or step in (1, hp["steps"]):
+                print(json.dumps(row), flush=True)
+        torch.cuda.synchronize()
+    sampler.close()
+    rec = {**ex20.stage_record(mt, pw, 0, 0.0), "sample_s": sample_s, "log": log}
+    rec["peak_vram_mib"] = torch.cuda.max_memory_allocated() / 2**20
+    cfg = {**cfg, "grpo": {**hp, **rec, "from": a.src}}
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": log}, a.out)
+    print(json.dumps({"stage": 4, "out": a.out, "wall_s": rec["wall_s"], "sample_s": sample_s,
+                      "gpu_kj": rec["gpu_energy_kj"], "peak_vram_mib": rec["peak_vram_mib"]}), flush=True)  # fmt: skip
+    report_agent(a.out, "stage 4")
+    cmd_compare(argparse.Namespace(a=a.src, b=a.out))
+    return rec
+
+
+def cmd_compare(a) -> dict:
+    """Two agent checkpoints, greedy episodes on the engine on the same test problems at L0-L3: accuracy per level
+    and McNemar's exact test on the problems where exactly one is right."""
+    from math import comb
+
+    oks = {}
+    for path in (a.a, a.b):
+        lm = engine(path)
+        with pinned():
+            oks[path] = {lv: [float((o := W.run_episode(lm, p))["answer"] is not None and W.score(p, o["answer"]) >= 1)
+                              for p in W.test_set(lv)] for lv in range(4)}  # fmt: skip
+    res = {}
+    for lv in range(4):
+        x, y = oks[a.a][lv], oks[a.b][lv]
+        oa = sum(i and not j for i, j in zip(x, y, strict=True))
+        ob = sum(j and not i for i, j in zip(x, y, strict=True))
+        n, k = oa + ob, min(oa, ob)
+        pv = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2**n) if n else 1.0
+        res[f"L{lv}"] = {"a": sum(x) / len(x), "b": sum(y) / len(y), "only_a": oa, "only_b": ob, "p": pv}
+        print(f"L{lv}: {100 * sum(x) / len(x):.1f}% -> {100 * sum(y) / len(y):.1f}%  (only A {oa}, only B {ob}, "
+              f"McNemar p = {pv:.3g})", flush=True)  # fmt: skip
+    return res
 
 
 def main() -> None:
@@ -424,17 +576,28 @@ def main() -> None:
     f.add_argument("src", nargs="?")
     f.add_argument("out")
     f.add_argument("--scratch", action="store_true", help="control: no stages 1-2")
+    f.add_argument("--worked", action="store_true", help="first version: worked-solution episodes instead")
     f.add_argument("--self-fix", help="add self-correction episodes from this checkpoint's own failed attempts")
     f.add_argument("--wrong-first", type=float, help=f"share of rejected-guess episodes (default {S3['wrong_first']})")
     f.add_argument("--steps", type=int, default=0)
     f.add_argument("--log-every", type=int, default=250)
+    g = sub.add_parser("grpo", help="stage 4")
+    g.add_argument("src")
+    g.add_argument("out")
+    g.add_argument("--steps", type=int, default=0)
+    g.add_argument("--log-every", type=int, default=10)
+    c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
+    c.add_argument("a")
+    c.add_argument("b")
     e = sub.add_parser("eval", help="engine eval of an agent checkpoint (stage 3 / 4)")
     e.add_argument("ckpt")
     a = ap.parse_args()
     if a.cmd == "eval":
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
-    {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft}[a.cmd](a)
+    cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
+            "compare": cmd_compare}  # fmt: skip
+    cmds[a.cmd](a)
 
 
 if __name__ == "__main__":
