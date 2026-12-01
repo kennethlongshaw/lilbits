@@ -549,8 +549,8 @@ def cmd_compare(a) -> dict:
     res = {}
     for lv in range(4):
         x, y = oks[a.a][lv], oks[a.b][lv]
-        oa = sum(i and not j for i, j in zip(x, y, strict=True))
-        ob = sum(j and not i for i, j in zip(x, y, strict=True))
+        oa = sum(bool(i) and not j for i, j in zip(x, y, strict=True))
+        ob = sum(bool(j) and not i for i, j in zip(x, y, strict=True))
         n, k = oa + ob, min(oa, ob)
         pv = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2**n) if n else 1.0
         res[f"L{lv}"] = {"a": sum(x) / len(x), "b": sum(y) / len(y), "only_a": oa, "only_b": ob, "p": pv}
