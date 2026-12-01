@@ -39,6 +39,27 @@ L3 2 vs 111, p = 1e-30. Per task after GRPO: circuit_logic 75 / 81 / 78 / 72% (g
 against the single stage 3 below (within noise) and adds measured general-tool use (66-77% right at L0-L2 after 3a).
 GRPO trades some instruction following (68 → 46% at L0) and general-tool accuracy for task accuracy.
 
+## Growing the model before GRPO (2026-12-01)
+
+The H-Net's main network (once per patch) doubled from 4 to 8 GDN blocks after stage 3b, a new block after each old
+one (`grow`), then GRPO. Engine A/B on the same 400 problems per level, task-mean exact match L0 / L1 / L2 / L3:
+
+| model before GRPO | GRPO steps | answers | ms / episode | bundle |
+|---|---|---|---|---|
+| 0.74M (no growth) | 200 | 39.2 / 32.8 / 29.8 / 31.8% | 7.3 | 874 KB |
+| 0.74M (no growth), control | 400 | 38.2 / 31.0 / 29.0 / 29.0% | 6.9 | 874 KB |
+| grown, near-identity (new outputs = init × 0.01) | 200 | 38.8 / 34.0 / 31.5 / 32.0% | 9.0 | 1,423 KB |
+| **grown, new outputs = random sign × U(0.05, 0.10)** | 400 | **42.2 / 35.5 / 29.2 / 33.5%** | 8.8 | 1,423 KB |
+| grown, duplicated trained blocks | 400 | 41.2 / 34.5 / 30.5 / 26.2% | 9.5 | 1,423 KB |
+
+- More GRPO steps alone do nothing for the 0.74M model (200 vs 400 steps).
+- Noise-grown beats the same-steps control at L0 (+4.0, McNemar p = 0.014) and L3 (+4.5, p = 0.002); L1 +4.5
+  (p = 0.10). The gain is circuit_logic at the hard levels (85% vs 68% at L3) and course_schedule at L0 (91% vs 75%).
+- Duplicating blocks moved logits by up to 12.4 at insertion and ended no better than the control (all p >= 0.2),
+  and worse than noise-grown at L3 (26.2 vs 33.5%, p = 0.006). Near-identity growth (logits moved 0.05) changed
+  nothing at 200 steps.
+- Cost of growth: +25-35% CPU per episode, +63% bundle. knights_knaves and mini_sudoku stay at 0% in every variant.
+
 ## First design (single stage 3)
 
 | stage | wall min | GPU kJ | peak VRAM GB | result |
