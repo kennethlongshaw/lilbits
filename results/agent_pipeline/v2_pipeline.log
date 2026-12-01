@@ -1,0 +1,215 @@
+stage 3 (from runs/22v2/s2.pt): 36000 episodes over L0-L2, data built in 5 s
+{"stage": "3", "step": 250, "loss": 0.9073073267936707, "progress": 0.33, "s": 42.93420683199656}
+{"stage": "3", "step": 500, "loss": 0.22034427523612976, "progress": 1.17, "s": 101.65010987001006}
+{"stage": "3", "step": 750, "loss": 0.19672206044197083, "progress": 2, "s": 180.07689928801847}
+{"stage": "3", "step": 1000, "loss": 0.17574737966060638, "progress": 2, "s": 276.08080845701625}
+{"stage": 3, "out": "runs/22v2/s3a.pt", "wall_s": 276.106970621011, "gpu_kj": 50.13043877850632}
+{"ckpt": "runs/22v2/s3a.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 4.751057073935195}
+
+stage 3 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic      0 /   0 /   0 /   0
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule    0 /   0 /   0 /   0
+  task mean          0 /   0 /   0 /   0
+
+stage 3 valid: valid by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   100 / 100 / 100 / 100
+  circuit_logic    100 / 100 / 100 / 100
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule  100 / 100 / 100 / 100
+  task mean        100 / 100 / 100 / 100
+
+stage 3 parsed: parsed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   nan / nan / nan / nan
+  circuit_logic    nan / nan / nan / nan
+  mini_sudoku      nan / nan / nan / nan
+  course_schedule  nan / nan / nan / nan
+  task mean        nan / nan / nan / nan
+
+stage 3 fixed: fixed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   nan / nan / nan / nan
+  circuit_logic    nan / nan / nan / nan
+  mini_sudoku      nan / nan / nan / nan
+  course_schedule  nan / nan / nan / nan
+  task mean        nan / nan / nan / nan
+
+stage 3 pass@k: pass@k by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 / nan
+  circuit_logic      0 /   0 /   4 / nan
+  mini_sudoku        0 /   0 /   0 / nan
+  course_schedule    0 /   0 /   0 / nan
+  task mean          0 /   0 /   1 / nan
+
+stage 3 instruct: instruct by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    67 /  33 /  67 /  33
+  circuit_logic     90 /  72 /  44 /  26
+  mini_sudoku       30 /  14 /  26 /  12
+  course_schedule   86 /  66 /  58 /   4
+  task mean         68 /  46 /  49 /  19
+
+stage 3 tools: tools by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    12 /  20 /  24 /  48
+  circuit_logic     96 / 100 /  76 /  60
+  mini_sudoku       82 /  88 /  76 /  72
+  course_schedule  100 / 100 / 100 /  84
+  task mean         72 /  77 /  69 /  66
+
+stage 3 tool_call: tool_call by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     4 /   4 /   8 /  12
+  circuit_logic     92 /  92 /  48 /   8
+  mini_sudoku      100 / 100 / 100 /  98
+  course_schedule  100 / 100 / 100 / 100
+  task mean         74 /  74 /  64 /  55
+  engine: 5915 µs / episode, 0.00 tool calls / episode
+stage 3 (from runs/22v2/s3a.pt): 36000 episodes over L0-L2, data built in 6 s
+{"stage": "3", "step": 250, "loss": 0.5684133768081665, "progress": 0.33, "s": 48.28037327498896}
+{"stage": "3", "step": 500, "loss": 0.2464347779750824, "progress": 1.17, "s": 110.77837192598963}
+{"stage": "3", "step": 750, "loss": 0.23948006331920624, "progress": 2, "s": 193.5019870380056}
+{"stage": "3", "step": 1000, "loss": 0.23593752086162567, "progress": 2, "s": 294.280331396003}
+{"stage": 3, "out": "runs/22v2/s3b.pt", "wall_s": 294.2811900539964, "gpu_kj": 52.69959323195283}
+{"ckpt": "runs/22v2/s3b.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 5.922318572438055}
+
+stage 3 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     56 /  48 /  46 /  16
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule   55 /  29 /  10 /   2
+  task mean         28 /  19 /  14 /   4
+
+stage 3 valid: valid by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   100 / 100 / 100 / 100
+  circuit_logic    100 / 100 / 100 / 100
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule  100 / 100 / 100 / 100
+  task mean        100 / 100 / 100 / 100
+
+stage 3 parsed: parsed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     91 /  59 /  87 /   3
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   90 /  63 /  29 /   0
+  task mean         70 /  55 /  54 /  26
+
+stage 3 fixed: fixed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     54 /  47 /  47 /  15
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule   51 /  28 /  10 /   2
+  task mean         26 /  19 /  14 /   4
+
+stage 3 pass@k: pass@k by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 / nan
+  circuit_logic    100 / 100 / 100 / nan
+  mini_sudoku        0 /   0 /   0 / nan
+  course_schedule   88 /  20 /  16 / nan
+  task mean         47 /  30 /  29 / nan
+
+stage 3 instruct: instruct by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    65 /  40 /  67 /  33
+  circuit_logic     78 /  64 /  38 /  18
+  mini_sudoku       24 /   6 /  34 /  12
+  course_schedule   68 /  38 /  44 /   4
+  task mean         59 /  37 /  46 /  17
+
+stage 3 tools: tools by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    48 /  28 /  36 /  28
+  circuit_logic     96 /  92 /  60 /  52
+  mini_sudoku       62 /  62 /  70 /  32
+  course_schedule  100 / 100 /  96 /  60
+  task mean         76 /  70 /  66 /  43
+
+stage 3 tool_call: tool_call by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     4 /   0 /  16 /   4
+  circuit_logic     92 /  80 /  32 /  12
+  mini_sudoku      100 / 100 / 100 /  96
+  course_schedule  100 / 100 / 100 / 100
+  task mean         74 /  70 /  62 /  53
+  engine: 7764 µs / episode, 1.57 tool calls / episode
+{"step": 1, "reward": 0.042589962121212126, "right": 0.12026515151515152, "calls": 1.5615530303030303, "kept_groups": 32, "kl_per_byte": 0.0050883607963211055, "s": 6.902738689997932, "sample_s": 2.980317342997296}
+{"step": 20, "reward": 0.21496212121212122, "right": 0.2940340909090909, "calls": 1.5861742424242424, "kept_groups": 32, "kl_per_byte": 0.027227535032334663, "s": 113.83179306899547, "sample_s": 35.346695759973954}
+{"step": 40, "reward": 0.19429450757575756, "right": 0.27509469696969696, "calls": 1.6183712121212122, "kept_groups": 32, "kl_per_byte": 0.026905731223893843, "s": 242.23369956499664, "sample_s": 69.32027085198206}
+{"step": 60, "reward": 0.18122632575757575, "right": 0.2585227272727273, "calls": 1.5553977272727273, "kept_groups": 32, "kl_per_byte": 0.03666377741850969, "s": 361.97172190400306, "sample_s": 103.31198090605903}
+{"step": 80, "reward": 0.22246685606060604, "right": 0.2978219696969697, "calls": 1.5071022727272727, "kept_groups": 32, "kl_per_byte": 0.042635826913186306, "s": 488.18825185400783, "sample_s": 136.6514732070791}
+{"step": 100, "reward": 0.25187026515151517, "right": 0.3153409090909091, "calls": 1.296875, "kept_groups": 32, "kl_per_byte": 0.06137944261337198, "s": 589.0678959339857, "sample_s": 169.40275670815026}
+{"step": 120, "reward": 0.2595407196969697, "right": 0.328125, "calls": 1.3754734848484849, "kept_groups": 32, "kl_per_byte": 0.07948027443793033, "s": 688.4702306349936, "sample_s": 201.00485983619}
+{"step": 140, "reward": 0.23032670454545454, "right": 0.29545454545454547, "calls": 1.3053977272727273, "kept_groups": 32, "kl_per_byte": 0.08079947371285223, "s": 777.2463488029898, "sample_s": 232.39942798411357}
+{"step": 160, "reward": 0.23906249999999998, "right": 0.2987689393939394, "calls": 1.1941287878787878, "kept_groups": 32, "kl_per_byte": 0.0671063469009769, "s": 875.9558184570051, "sample_s": 263.89002907118993}
+{"step": 180, "reward": 0.2360085227272727, "right": 0.29734848484848486, "calls": 1.2267992424242424, "kept_groups": 32, "kl_per_byte": 0.0815914661717837, "s": 976.7593834959844, "sample_s": 295.45383300821413}
+{"step": 200, "reward": 0.2779829545454546, "right": 0.3404356060606061, "calls": 1.2613636363636365, "kept_groups": 32, "kl_per_byte": 0.09791807817389105, "s": 1073.0682101759885, "sample_s": 327.0563675821177}
+{"stage": 4, "out": "runs/22v2/s4.pt", "wall_s": 1073.0688008040015, "sample_s": 327.0563675821177, "gpu_kj": 176.67995255341089, "peak_vram_mib": 7163.92919921875}
+{"ckpt": "runs/22v2/s4.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 5.958066216423008}
+
+stage 4 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     75 /  81 /  78 /  72
+  mini_sudoku        0 /   0 /   0 /   1
+  course_schedule   82 /  50 /  41 /  54
+  task mean         39 /  33 /  30 /  32
+
+stage 4 valid: valid by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   100 / 100 / 100 / 100
+  circuit_logic    100 / 100 / 100 / 100
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   99 / 100 / 100 / 100
+  task mean        100 / 100 / 100 / 100
+
+stage 4 parsed: parsed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     65 /  35 /  99 /   0
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   84 /  94 /  60 /  51
+  task mean         62 /  57 /  65 /  38
+
+stage 4 fixed: fixed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     75 /  82 /  79 /  72
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule   77 /  49 /  40 /  54
+  task mean         38 /  33 /  30 /  31
+
+stage 4 pass@k: pass@k by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 / nan
+  circuit_logic     96 /  96 / 100 / nan
+  mini_sudoku        0 /   0 /   0 / nan
+  course_schedule   96 /  96 /  84 / nan
+  task mean         48 /  48 /  46 / nan
+
+stage 4 instruct: instruct by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    61 /  51 /  61 /  32
+  circuit_logic     60 /  58 /  36 /  14
+  mini_sudoku       24 /   6 /  34 /  12
+  course_schedule   40 /  26 /  38 /   2
+  task mean         46 /  35 /  42 /  15
+
+stage 4 tools: tools by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    24 /  24 /  44 /  28
+  circuit_logic     92 /  84 /  56 /  68
+  mini_sudoku       64 /  56 /  68 /  28
+  course_schedule   92 / 100 /  96 /  60
+  task mean         68 /  66 /  66 /  46
+
+stage 4 tool_call: tool_call by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   8 /  20 /   0
+  circuit_logic     88 /  76 /  36 /  20
+  mini_sudoku      100 / 100 / 100 /  96
+  course_schedule  100 / 100 / 100 / 100
+  task mean         72 /  71 /  64 /  54
+  engine: 7261 µs / episode, 1.16 tool calls / episode
+{"ckpt": "runs/22v2/s3b.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 5.922318572438055}
+{"ckpt": "runs/22v2/s4.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 5.958066216423008}
+L0: 27.8% -> 39.2%  (only A 20, only B 66, McNemar p = 6.67e-07)
+L1: 19.2% -> 32.8%  (only A 27, only B 81, McNemar p = 1.91e-07)
+L2: 14.0% -> 29.8%  (only A 9, only B 72, McNemar p = 2.46e-13)
+L3: 4.5% -> 31.8%  (only A 2, only B 111, McNemar p = 1.24e-30)
+| stage | wall min | GPU kJ | peak VRAM GB | result |
+|---|---|---|---|---|
+| 1 pretrain | 12.4 | 72 | 1.4 | bpb WikiText 2.01, world prose 0.27 |
+| 2 mid-train (long context) | 11.0 | 62 | 2.2 | bpb at 4-8 KB: WikiText 1.89, world prose 0.15 |
+| 3a instruct + general tools | 4.6 | 50 | 6.6 | answers 0 / 0 / 0 / 0 %, instructions 68 / 46 / 49 / 19 %, general tools 72 / 77 / 69 / 66 %, 0.0 calls, 5.9 ms |
+| 3b check-tool SFT | 4.9 | 53 | 6.6 | answers 28 / 19 / 14 / 4 %, instructions 59 / 37 / 46 / 17 %, general tools 76 / 70 / 66 / 43 %, 1.6 calls, 7.8 ms |
+| 4 GRPO | 17.9 | 177 | 7.0 | answers 39 / 33 / 30 / 32 %, instructions 46 / 35 / 42 / 15 %, general tools 68 / 66 / 66 / 46 %, 1.2 calls, 7.3 ms |
+| always the most common answer | | | | answers 27 / 29 / 27 / 30 % |
+
+(task mean at levels L0 / L1 / L2 / L3, L3 never trained; engine W8A8, one core)
+DONE

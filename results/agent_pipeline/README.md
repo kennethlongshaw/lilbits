@@ -19,7 +19,27 @@ test, a `check` tool that verifies a witness (roles, a filled grid, a course ord
 and never the final answer, and a byte chat format (user 0x01, assistant 0x02, tool call 0x03, tool result 0x04,
 end of turn 0x05).
 
-## Results (`examples/22_agent_pipeline.py summary`)
+## Current design: stage 3 split into 3a and 3b (runs/22v2, 2026-12-01)
+
+Stage 3a teaches instructions and general tools (`count`, `calc`, `line`); stage 3b is SFT on the explicit task
+tool (`check`), with 20% of 3a replayed; every tool call is `<tool> <args>`. Stages 1-2 are the runs below.
+
+| stage | wall min | GPU kJ | peak VRAM GB | result |
+|---|---|---|---|---|
+| 1 pretrain | 12.4 | 72 | 1.4 | bpb WikiText 2.01, world prose 0.27 |
+| 2 mid-train (long context) | 11.0 | 62 | 2.2 | bpb at 4-8 KB: WikiText 1.89, world prose 0.15 |
+| 3a instruct + general tools | 4.6 | 50 | 6.6 | answers 0 / 0 / 0 / 0%, instructions 68 / 46 / 49 / 19%, general tools 72 / 77 / 69 / 66% |
+| 3b check-tool SFT | 4.9 | 53 | 6.6 | answers 28 / 19 / 14 / 4%, instructions 59 / 37 / 46 / 17%, general tools 76 / 70 / 66 / 43%, 1.6 calls, 7.8 ms |
+| 4 GRPO | 17.9 | 177 | 7.0 | answers **39 / 33 / 30 / 32%**, instructions 46 / 35 / 42 / 15%, general tools 68 / 66 / 66 / 46%, 1.2 calls, 7.3 ms |
+| always the most common answer | | | | answers 27 / 29 / 27 / 30% |
+
+Stage 4 vs 3b (McNemar exact, same problems): L0 20 vs 66, p = 7e-7; L1 27 vs 81, p = 2e-7; L2 9 vs 72, p = 2e-13;
+L3 2 vs 111, p = 1e-30. Per task after GRPO: circuit_logic 75 / 81 / 78 / 72% (guessing 53-59%), course_schedule
+82 / 50 / 41 / 54% (guessing 50-54%), knights_knaves and mini_sudoku 0%. The split costs ~1 point of answer accuracy
+against the single stage 3 below (within noise) and adds measured general-tool use (66-77% right at L0-L2 after 3a).
+GRPO trades some instruction following (68 → 46% at L0) and general-tool accuracy for task accuracy.
+
+## First design (single stage 3)
 
 | stage | wall min | GPU kJ | peak VRAM GB | result |
 |---|---|---|---|---|

@@ -1,0 +1,160 @@
+{
+ "knights_knaves/L0": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.6533333333333333,
+  "tools": 0.48,
+  "tool_call": 0.04,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L0": {
+  "acc": 0.56,
+  "valid": 1.0,
+  "parsed": 0.9120879120879121,
+  "fixed": 0.5357142857142857,
+  "instruct": 0.78,
+  "tools": 0.96,
+  "tool_call": 0.92,
+  "pass@k": 1.0
+ },
+ "mini_sudoku/L0": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.24,
+  "tools": 0.62,
+  "tool_call": 1.0,
+  "pass@k": 0.0
+ },
+ "course_schedule/L0": {
+  "acc": 0.55,
+  "valid": 1.0,
+  "parsed": 0.8971428571428571,
+  "fixed": 0.5108695652173914,
+  "instruct": 0.68,
+  "tools": 1.0,
+  "tool_call": 1.0,
+  "pass@k": 0.88
+ },
+ "knights_knaves/L1": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.4,
+  "tools": 0.28,
+  "tool_call": 0.0,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L1": {
+  "acc": 0.48,
+  "valid": 1.0,
+  "parsed": 0.5875706214689266,
+  "fixed": 0.46875,
+  "instruct": 0.64,
+  "tools": 0.92,
+  "tool_call": 0.8,
+  "pass@k": 1.0
+ },
+ "mini_sudoku/L1": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.06,
+  "tools": 0.62,
+  "tool_call": 1.0,
+  "pass@k": 0.0
+ },
+ "course_schedule/L1": {
+  "acc": 0.29,
+  "valid": 1.0,
+  "parsed": 0.6308724832214765,
+  "fixed": 0.2828282828282828,
+  "instruct": 0.38,
+  "tools": 1.0,
+  "tool_call": 1.0,
+  "pass@k": 0.2
+ },
+ "knights_knaves/L2": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.6666666666666666,
+  "tools": 0.36,
+  "tool_call": 0.16,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L2": {
+  "acc": 0.46,
+  "valid": 1.0,
+  "parsed": 0.8695652173913043,
+  "fixed": 0.46938775510204084,
+  "instruct": 0.38,
+  "tools": 0.6,
+  "tool_call": 0.32,
+  "pass@k": 1.0
+ },
+ "mini_sudoku/L2": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.34,
+  "tools": 0.7,
+  "tool_call": 1.0,
+  "pass@k": 0.0
+ },
+ "course_schedule/L2": {
+  "acc": 0.1,
+  "valid": 1.0,
+  "parsed": 0.28688524590163933,
+  "fixed": 0.1,
+  "instruct": 0.44,
+  "tools": 0.96,
+  "tool_call": 1.0,
+  "pass@k": 0.16
+ },
+ "knights_knaves/L3": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.3333333333333333,
+  "tools": 0.28,
+  "tool_call": 0.04
+ },
+ "circuit_logic/L3": {
+  "acc": 0.16,
+  "valid": 1.0,
+  "parsed": 0.026881720430107527,
+  "fixed": 0.15151515151515152,
+  "instruct": 0.18,
+  "tools": 0.52,
+  "tool_call": 0.12
+ },
+ "mini_sudoku/L3": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.12,
+  "tools": 0.32,
+  "tool_call": 0.96
+ },
+ "course_schedule/L3": {
+  "acc": 0.02,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.02,
+  "instruct": 0.04,
+  "tools": 0.6,
+  "tool_call": 1.0
+ },
+ "_us_per_episode": 7764.209036304237,
+ "_calls_per_episode": 1.56625
+}
