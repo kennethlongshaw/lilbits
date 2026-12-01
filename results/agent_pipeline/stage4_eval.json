@@ -1,0 +1,128 @@
+{
+ "knights_knaves/L0": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.5733333333333334,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L0": {
+  "acc": 0.77,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.7926829268292683,
+  "instruct": 0.3,
+  "pass@k": 0.92
+ },
+ "mini_sudoku/L0": {
+  "acc": 0.02,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.28,
+  "pass@k": 0.04
+ },
+ "course_schedule/L0": {
+  "acc": 0.74,
+  "valid": 1.0,
+  "parsed": 0.8143712574850299,
+  "fixed": 0.7263157894736842,
+  "instruct": 0.44,
+  "pass@k": 0.96
+ },
+ "knights_knaves/L1": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.56,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L1": {
+  "acc": 0.81,
+  "valid": 1.0,
+  "parsed": 0.9731182795698925,
+  "fixed": 0.8131868131868132,
+  "instruct": 0.38,
+  "pass@k": 0.88
+ },
+ "mini_sudoku/L1": {
+  "acc": 0.01,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.18,
+  "pass@k": 0.0
+ },
+ "course_schedule/L1": {
+  "acc": 0.47,
+  "valid": 1.0,
+  "parsed": 0.5985915492957746,
+  "fixed": 0.46464646464646464,
+  "instruct": 0.12,
+  "pass@k": 0.84
+ },
+ "knights_knaves/L2": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.6666666666666666,
+  "pass@k": 0.0
+ },
+ "circuit_logic/L2": {
+  "acc": 0.8,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.8080808080808081,
+  "instruct": 0.24,
+  "pass@k": 1.0
+ },
+ "mini_sudoku/L2": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.4,
+  "pass@k": 0.08
+ },
+ "course_schedule/L2": {
+  "acc": 0.48,
+  "valid": 1.0,
+  "parsed": 0.019801980198019802,
+  "fixed": 0.48,
+  "instruct": 0.4,
+  "pass@k": 0.92
+ },
+ "knights_knaves/L3": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.0,
+  "instruct": 0.3333333333333333
+ },
+ "circuit_logic/L3": {
+  "acc": 0.77,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.77,
+  "instruct": 0.24
+ },
+ "mini_sudoku/L3": {
+  "acc": 0.0,
+  "valid": 1.0,
+  "parsed": 1.0,
+  "fixed": 0.0,
+  "instruct": 0.12
+ },
+ "course_schedule/L3": {
+  "acc": 0.54,
+  "valid": 1.0,
+  "parsed": 0.0,
+  "fixed": 0.54,
+  "instruct": 0.02
+ },
+ "_us_per_episode": 6829.6840741277265,
+ "_calls_per_episode": 0.9675
+}

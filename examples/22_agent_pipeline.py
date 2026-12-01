@@ -12,6 +12,7 @@
 Every stage draws from one shared world (lilbits.agent_world), so content lines up from prose to environment. Level 3
 is never trained on. The plan: https://claude.ai/artifact/Tuw1cGrnPXeiXpZQwW3Uk1
 
+    uv run --extra rg python examples/22_agent_pipeline.py pipeline runs/22      # all four stages + summary (~50 min)
     uv run --extra rg python examples/22_agent_pipeline.py pretrain runs/22/s1.pt
     uv run --extra rg python examples/22_agent_pipeline.py midtrain runs/22/s1.pt runs/22/s2.pt
     uv run --extra rg python examples/22_agent_pipeline.py sft runs/22/s2.pt runs/22/s3.pt
@@ -559,6 +560,62 @@ def cmd_compare(a) -> dict:
     return res
 
 
+def cmd_pipeline(a) -> None:
+    """All four stages in order (a stage whose checkpoint exists is skipped), then the summary table."""
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    s1, s2, s3, s4 = (str(out / f"s{i}.pt") for i in range(1, 5))
+    ns = argparse.Namespace
+    if not Path(s1).exists():
+        cmd_pretrain(ns(out=s1, steps=0, log_every=1000, compile=False))
+    if not Path(s2).exists():
+        cmd_midtrain(ns(src=s1, out=s2, steps=0, log_every=500))
+    if not Path(s3).exists():
+        cmd_sft(ns(src=s2, out=s3, steps=0, log_every=500, scratch=False, worked=False, self_fix=None,
+                   wrong_first=None))  # fmt: skip
+    if not Path(s4).exists():
+        cmd_grpo(ns(src=s3, out=s4, steps=0, log_every=20))
+    cmd_summary(ns(dir=a.out))
+
+
+def cmd_summary(a) -> None:
+    """The one table: each stage's training cost next to what it bought, all measured on the engine."""
+    d = Path(a.dir)
+    ck = {i: torch.load(d / f"s{i}.pt", weights_only=False)["cfg"] for i in range(1, 5) if (d / f"s{i}.pt").exists()}
+    ev = {i: json.loads((d / f"s{i}.eval3.json").read_text()) for i in (3, 4) if (d / f"s{i}.eval3.json").exists()}
+    lv = lambda e, m: " / ".join(
+        f"{100 * sum(e[f'{t}/L{k}'].get(m, 0) for t in W.TASKS) / len(W.TASKS):.0f}" for k in range(4)
+    )
+    print("| stage | wall min | GPU kJ | peak VRAM GB | result |")
+    print("|---|---|---|---|---|")
+    rows = [(1, "pretrain", "pretrain", lambda c: f"bpb WikiText {c['pretrain']['bpb_wikitext']:.2f}, world prose "
+                                                    f"{c['pretrain']['bpb_world_prose']:.2f}"),
+            (2, "midtrain", "midtrain", lambda c: "bpb at 4-8 KB: WikiText "
+             f"{c['midtrain']['by_position_wikitext']['4096-8192']:.2f}, world prose "
+             f"{c['midtrain']['by_position_world_prose']['4096-8192']:.2f}"),
+            (3, "sft", "sft", lambda c: f"answers {lv(ev[3], 'acc')} %, instructions {lv(ev[3], 'instruct')} %"
+             if 3 in ev else ""),
+            (4, "grpo", "grpo", lambda c: f"answers {lv(ev[4], 'acc')} %, {ev[4]['_calls_per_episode']:.1f} calls, "
+             f"{ev[4]['_us_per_episode'] / 1e3:.1f} ms / episode" if 4 in ev else "")]  # fmt: skip
+    for i, name, key, res in rows:
+        if i in ck:
+            r = ck[i][key]
+            print(f"| {i} {name} | {r['wall_s'] / 60:.1f} | {r['gpu_energy_kj']:.0f} | "
+                  f"{r.get('peak_vram_mib', r.get('gpu_peak_alloc_mib', 0)) / 1024:.1f} | {res(ck[i])} |")  # fmt: skip
+    from collections import Counter
+
+    base = []
+    for k in range(4):
+        accs = []
+        for t in W.TASKS:
+            ps = [p for p in W.test_set(k) if p.task == t]
+            top = Counter(p.answer for p in ps).most_common(1)[0][0]
+            accs.append(sum(W.score(p, top) >= 1 for p in ps) / len(ps))
+        base.append(f"{100 * sum(accs) / len(accs):.0f}")
+    print(f"| always the most common answer | | | | answers {' / '.join(base)} % |")
+    print("\n(answers: task mean at levels L0 / L1 / L2 / L3, L3 never trained; engine W8A8, one core)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -589,6 +646,10 @@ def main() -> None:
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
+    pp = sub.add_parser("pipeline", help="stages 1-4 in order, then the summary table")
+    pp.add_argument("out")
+    sm = sub.add_parser("summary", help="the summary table of a pipeline directory")
+    sm.add_argument("dir")
     e = sub.add_parser("eval", help="engine eval of an agent checkpoint (stage 3 / 4)")
     e.add_argument("ckpt")
     a = ap.parse_args()
@@ -596,7 +657,7 @@ def main() -> None:
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
     cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
-            "compare": cmd_compare}  # fmt: skip
+            "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary}  # fmt: skip
     cmds[a.cmd](a)
 
 

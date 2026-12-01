@@ -1,0 +1,80 @@
+# Example 22: a micro tool-using agent, trained end to end like a modern LLM agent
+
+`examples/22_agent_pipeline.py`, 2026-12-01. One RTX 4090 trains it in ~47 min; it runs on the Rust W8A8 engine on
+one CPU core in a few MiB (H-Net, 0.74M params, 874 KB bundle, 77 KB state). Plan:
+[Micro LLM agent pipeline: plan](https://claude.ai/artifact/Tuw1cGrnPXeiXpZQwW3Uk1). Single seed.
+
+**Verdict: the pipeline works end to end, and GRPO is the stage that makes the agent useful.** Stage 4 lifts
+accuracy from below guessing (27 / 22 / 20 / 7%) to above it (38 / 32 / 32 / 33%), significant at every level
+(McNemar p ≤ 6e-8), and cuts tool calls from 4.9 to 1.0 per episode. The real skill gain is narrow:
+circuit_logic (77-81% vs a 53-59% guessing baseline, at every level including the never-trained L3) and easy
+course_schedule (74% vs 50%). knights_knaves and mini_sudoku stay at ~0% because the model never gets them right
+even once in 16 tries, so GRPO has nothing to reinforce.
+
+## The shared world
+
+Every stage reads `lilbits.agent_world`: four Reasoning Gym logic tasks (knights_knaves, circuit_logic, mini_sudoku,
+course_schedule) at four difficulty levels (L3 never trained on), separate generator seeds for prose / train /
+test, a `check` tool that verifies a witness (roles, a filled grid, a course order or cycle, circuit term values)
+and never the final answer, and a byte chat format (user 0x01, assistant 0x02, tool call 0x03, tool result 0x04,
+end of turn 0x05).
+
+## Results (`examples/22_agent_pipeline.py summary`)
+
+| stage | wall min | GPU kJ | peak VRAM GB | result |
+|---|---|---|---|---|
+| 1 pretrain: 80% WikiText-103 + 20% world prose, windows 128 B-1 KB | 12.4 | 72 | 1.4 | bpb WikiText 2.01, world prose 0.27 |
+| 2 mid-train: long and variable context, windows 512 B-4 KB | 11.0 | 62 | 2.2 | bpb at 4-8 KB: WikiText 1.89, world prose 0.15 |
+| 3 instruct + tool-call SFT | 7.1 | 77 | 6.6 | answers 27 / 22 / 20 / 7%, instructions 61 / 38 / 49 / 20% |
+| 4 GRPO, engine rollouts with the real tool | 16.5 | 165 | 7.0 | answers 38 / 32 / 32 / 33%, 1.0 calls, 6.8 ms / episode |
+| always the most common answer | | | | answers 27 / 29 / 27 / 30% |
+
+Answers: task mean of exact correctness (Reasoning Gym verifier) at L0 / L1 / L2 / L3 over 400 test problems per
+level, greedy episodes on the engine (W8A8, one pinned core) with the tool executed between turns.
+
+Per task, stage 3 → stage 4 (most-common-answer baseline in brackets):
+
+| task | L0 | L1 | L2 | L3 |
+|---|---|---|---|---|
+| circuit_logic | 71 → 77 (53) | 81 → 81 (57) | 80 → 80 (53) | 20 → **77** (59) |
+| course_schedule | 36 → **74** (50) | 6 → 47 (54) | 1 → 48 (51) | 9 → 54 (54) |
+| knights_knaves | 0 → 0 (1) | 0 → 0 (1) | 0 → 0 (1) | 0 → 0 (1) |
+| mini_sudoku | 1 → 2 (3) | 1 → 1 (4) | 1 → 0 (4) | 0 → 0 (4) |
+
+Stage 4 against stage 3 on the same problems (McNemar exact): L0 13 vs 58 problems right for only one, p = 6e-8;
+L1 6 vs 47, p = 6e-9; L2 1 vs 47, p = 3e-13; L3 0 vs 102, p = 4e-31.
+
+## What each stage showed
+
+- **Stage 1.** World prose is learned almost exactly (0.27 bpb on held-out setups, L3 included); the 20% share
+  costs ~0.05 bpb on general English.
+- **Stage 2.** ~0.035 bpb better at every position out to 8 KB, slightly more past 2 KB. The recurrent model was
+  already flat to 8 KB after stage 1, so most of this is more training.
+- **Stage 3.** Teaches the protocol: valid episodes 95%, instruction following 61% at L0, tool feedback used on
+  circuits (recovers after `n broken` 72-82% of the time). It breaks the 2-call budget (4.9 calls per episode,
+  because training never showed a "no calls left" reply), and knights tool calls rarely parse (18%): the model
+  cannot copy the names out of the prompt.
+- **Stage 4.** Engine rollouts make GRPO cheap: 2,112 sampled episodes per step on 16 cores in ~1.6 s, 324 s of the
+  989 s run. It fixes answering and the call budget, and finds real gains where stage 3's pass@16 showed room
+  (circuits, course). Instruction following drops 61 → 40% at L0: RL trained only on tool episodes.
+
+## Earlier designs (kept for the record)
+
+- Stage 2 as worked-solution training, and stage 3 as worked-solution chat SFT: both did worse from the pretrained
+  model than from scratch (stage 3: 12% vs 43% at L0). The from-scratch worked-solution SFT reached pass@16 90% at
+  L0. Kenneth redefined the stages as above (stage 2 = long context, stage 3 = instruct + tool calls).
+
+## Caveats and next
+
+- One seed; per-task cells are 100 problems.
+- Not yet tested: a skip control for stages 1-2 under the current stage 3 design.
+- Next targets: knights (name copying breaks its tool calls), sudoku (no successful samples), instruct episodes
+  mixed into GRPO against forgetting, the 2-call budget taught in stage 3.
+
+## Reproduce
+
+    uv sync --extra rg
+    uv run --extra rg python examples/22_agent_pipeline.py pipeline runs/22      # stages 1-4 + summary, ~47 min
+    uv run --extra rg python examples/22_agent_pipeline.py compare runs/22/s3.pt runs/22/s4.pt
+
+Per-stage logs and engine evals are in this folder.

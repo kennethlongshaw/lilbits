@@ -1,0 +1,46 @@
+stage 3 (from runs/22/s2.pt): 36000 episodes over L0-L2, data built in 6 s
+{"stage": "3", "step": 250, "loss": 0.7935300469398499, "progress": 0.06, "s": 43.70874500100035}
+{"stage": "3", "step": 500, "loss": 0.30013149976730347, "progress": 0.61, "s": 94.81141399999615}
+{"stage": "3", "step": 750, "loss": 0.26877889037132263, "progress": 1.17, "s": 154.66702851001173}
+{"stage": "3", "step": 1000, "loss": 0.2631834149360657, "progress": 1.72, "s": 229.024648555991}
+{"stage": "3", "step": 1250, "loss": 0.25645095109939575, "progress": 2, "s": 322.6803577709943}
+{"stage": "3", "step": 1500, "loss": 0.24766169488430023, "progress": 2, "s": 425.0184985350061}
+{"stage": 3, "out": "runs/22/s3i.pt", "wall_s": 425.0446901580144, "gpu_kj": 77.49439245545062}
+{"ckpt": "runs/22/s3i.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 4.339226351526531}
+
+stage 3 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     71 /  81 /  80 /  20
+  mini_sudoku        1 /   1 /   1 /   0
+  course_schedule   36 /   6 /   1 /   9
+  task mean         27 /  22 /  20 /   7
+
+stage 3 valid: valid by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   100 /  99 / 100 / 100
+  circuit_logic    100 / 100 / 100 /  99
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   81 /  36 /  14 /  32
+  task mean         95 /  84 /  78 /  83
+
+stage 3 parsed: parsed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    18 /  19 /   5 /   6
+  circuit_logic    100 /  99 / 100 /  26
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   93 /  89 /  91 /  90
+  task mean         78 /  77 /  74 /  56
+
+stage 3 fixed: fixed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     72 /  82 /  80 /  20
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule   33 /   6 /   1 /   9
+  task mean         26 /  22 /  20 /   7
+
+stage 3 pass@k: pass@k by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 / nan
+  circuit_logic     96 / 100 / 100 / nan
+  mini_sudoku        8 /   0 /   0 / nan
+  course_schedule   88 /  72 /  44 / nan
+  task mean         48 /  43 /  36 / nan
+  engine: 9784 µs / episode, 4.93 tool calls / episode
+DONE

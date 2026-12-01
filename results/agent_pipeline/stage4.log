@@ -1,0 +1,75 @@
+{"step": 1, "reward": 0.1395123106060606, "right": 0.21922348484848486, "calls": 4.39157196969697, "kept_groups": 32, "kl_per_byte": 0.008162777733581953, "s": 6.382625047001056, "sample_s": 2.056038886978058}
+{"step": 10, "reward": 0.10932765151515152, "right": 0.21259469696969696, "calls": 3.1463068181818183, "kept_groups": 32, "kl_per_byte": 0.019520703013557242, "s": 54.675474706018576, "sample_s": 18.525543272990035}
+{"step": 20, "reward": 0.19360795454545454, "right": 0.2713068181818182, "calls": 4.032670454545454, "kept_groups": 32, "kl_per_byte": 0.020020446770234294, "s": 114.05798583899741, "sample_s": 38.271043675922556}
+{"step": 30, "reward": 0.20395359848484848, "right": 0.28361742424242425, "calls": 3.226325757575758, "kept_groups": 32, "kl_per_byte": 0.01634854851879933, "s": 173.96323245801614, "sample_s": 57.452326234895736}
+{"step": 40, "reward": 0.2308001893939394, "right": 0.31107954545454547, "calls": 3.2992424242424243, "kept_groups": 32, "kl_per_byte": 0.03525815361032622, "s": 229.4832093809964, "sample_s": 76.67589128291002}
+{"step": 50, "reward": 0.17317708333333334, "right": 0.2533143939393939, "calls": 3.178030303030303, "kept_groups": 32, "kl_per_byte": 0.03077340221695395, "s": 286.86139274502057, "sample_s": 95.36589251997066}
+{"step": 60, "reward": 0.21084280303030303, "right": 0.29071969696969696, "calls": 3.2324810606060606, "kept_groups": 32, "kl_per_byte": 0.0245860694845577, "s": 345.8135891529964, "sample_s": 113.43513098196127}
+{"step": 70, "reward": 0.2463068181818182, "right": 0.3020833333333333, "calls": 1.1254734848484849, "kept_groups": 32, "kl_per_byte": 0.10330449452639708, "s": 394.000392137008, "sample_s": 130.3262252069544}
+{"step": 80, "reward": 0.26993371212121214, "right": 0.32765151515151514, "calls": 1.1543560606060606, "kept_groups": 32, "kl_per_byte": 0.07589533534907043, "s": 442.90074156899936, "sample_s": 145.3158032259089}
+{"step": 90, "reward": 0.2872869318181818, "right": 0.3446969696969697, "calls": 1.1482007575757576, "kept_groups": 32, "kl_per_byte": 0.08664594359745253, "s": 485.5770055260218, "sample_s": 160.43676233495353}
+{"step": 100, "reward": 0.3118607954545454, "right": 0.36884469696969696, "calls": 1.1458333333333333, "kept_groups": 32, "kl_per_byte": 0.060950542526061115, "s": 532.0621683500067, "sample_s": 175.42458758788416}
+{"step": 110, "reward": 0.2995975378787879, "right": 0.35321969696969696, "calls": 1.0752840909090908, "kept_groups": 32, "kl_per_byte": 0.09198732721483126, "s": 574.5417317429965, "sample_s": 190.2356261719251}
+{"step": 120, "reward": 0.2606297348484849, "right": 0.3134469696969697, "calls": 1.059185606060606, "kept_groups": 32, "kl_per_byte": 0.10717296464435441, "s": 617.419978298014, "sample_s": 205.21865107200574}
+{"step": 130, "reward": 0.25023674242424243, "right": 0.30303030303030304, "calls": 1.074810606060606, "kept_groups": 32, "kl_per_byte": 0.10181765410454564, "s": 660.3579048289976, "sample_s": 220.03086767197237}
+{"step": 140, "reward": 0.257717803030303, "right": 0.31392045454545453, "calls": 1.1434659090909092, "kept_groups": 32, "kl_per_byte": 0.0851390408182211, "s": 706.3799365840096, "sample_s": 234.9593004740018}
+{"step": 150, "reward": 0.2755208333333333, "right": 0.3271780303030303, "calls": 1.0355113636363635, "kept_groups": 32, "kl_per_byte": 0.11155650902888516, "s": 749.7749744250032, "sample_s": 249.73561456304742}
+{"step": 160, "reward": 0.24263731060606064, "right": 0.3006628787878788, "calls": 1.1628787878787878, "kept_groups": 32, "kl_per_byte": 0.05764664314728134, "s": 796.3553495670203, "sample_s": 264.71942745000706}
+{"step": 170, "reward": 0.3112926136363637, "right": 0.36695075757575757, "calls": 1.113162878787879, "kept_groups": 32, "kl_per_byte": 0.08309868081019146, "s": 846.545262175001, "sample_s": 279.72931582902675}
+{"step": 180, "reward": 0.26787405303030304, "right": 0.3214962121212121, "calls": 1.0928030303030303, "kept_groups": 32, "kl_per_byte": 0.10696275983053756, "s": 891.6267134030059, "sample_s": 294.62014170901966}
+{"step": 190, "reward": 0.2570075757575757, "right": 0.3096590909090909, "calls": 1.0852272727272727, "kept_groups": 32, "kl_per_byte": 0.10195590860783112, "s": 943.5953780889977, "sample_s": 309.4520351839892}
+{"step": 200, "reward": 0.29453124999999997, "right": 0.3465909090909091, "calls": 1.0582386363636365, "kept_groups": 32, "kl_per_byte": 0.1022011973319352, "s": 988.9725335410039, "sample_s": 324.39816599697224}
+{"stage": 4, "out": "runs/22/s4.pt", "wall_s": 988.9729656520067, "sample_s": 324.39816599697224, "gpu_kj": 165.43747518714625, "peak_vram_mib": 7140.45361328125}
+{"ckpt": "runs/22/s4.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 4.390068320312909}
+
+stage 4 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     77 /  81 /  80 /  77
+  mini_sudoku        2 /   1 /   0 /   0
+  course_schedule   74 /  47 /  48 /  54
+  task mean         38 /  32 /  32 /  33
+
+stage 4 valid: valid by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves   100 / 100 / 100 / 100
+  circuit_logic    100 / 100 / 100 / 100
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule  100 / 100 / 100 / 100
+  task mean        100 / 100 / 100 / 100
+
+stage 4 parsed: parsed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic    100 /  97 / 100 /   0
+  mini_sudoku      100 / 100 / 100 / 100
+  course_schedule   81 /  60 /   2 /   0
+  task mean         70 /  64 /  50 /  25
+
+stage 4 fixed: fixed by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 /   0
+  circuit_logic     79 /  81 /  81 /  77
+  mini_sudoku        0 /   0 /   0 /   0
+  course_schedule   73 /  46 /  48 /  54
+  task mean         38 /  32 /  32 /  33
+
+stage 4 pass@k: pass@k by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves     0 /   0 /   0 / nan
+  circuit_logic     92 /  88 / 100 / nan
+  mini_sudoku        4 /   0 /   8 / nan
+  course_schedule   96 /  84 /  92 / nan
+  task mean         48 /  43 /  50 / nan
+
+stage 4 instruct: instruct by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    57 /  56 /  67 /  33
+  circuit_logic     30 /  38 /  24 /  24
+  mini_sudoku       28 /  18 /  40 /  12
+  course_schedule   44 /  12 /  40 /   2
+  task mean         40 /  31 /  43 /  18
+  engine: 6830 µs / episode, 0.97 tool calls / episode
+{"ckpt": "runs/22/s3i.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 4.339226351526531}
+{"ckpt": "runs/22/s4.pt", "fmt": "w8a8", "bundle_bytes": 874048, "engine_bpb64": 4.390068320312909}
+Traceback (most recent call last):
+    main()
+    cmds[a.cmd](a)
+    cmd_compare(argparse.Namespace(a=a.src, b=a.out))
+    pv = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2**n) if n else 1.0
+TypeError: 'float' object cannot be interpreted as an integer
+DONE
