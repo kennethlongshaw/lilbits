@@ -369,6 +369,54 @@ def first_attempt(lm, p: Problem, max_new: int = 640) -> tuple[str, str] | None:
     return work, witness
 
 
+# --- tools: every call is "<tool> <args>"; general tools (stage 3a) and the task tool `check` (stage 3b, 4) -----
+
+TOOL_NAMES = ("count", "calc", "line", "check")
+
+
+def _calc(expr: str) -> str:
+    if not re.fullmatch(r"[\d\s+\-*()]{1,64}", expr):
+        return "bad format"
+    try:
+        return str(eval(expr, {"__builtins__": {}}, {}))  # digits, + - * and brackets only (checked above)
+    except (SyntaxError, ValueError, TypeError):
+        return "bad format"
+
+
+def run_tool(p: Problem, call: str, user: str) -> str:
+    """Run one tool call: `count <text>` (occurrences in the user's message), `calc <expr>` (+ - * on integers),
+    `line <k>` (line k of the user's message, from 1), `check <witness>` (the task tool)."""
+    name, _, args = call.strip().partition(" ")
+    if name == "count":
+        return str(user.count(args)) if args else "bad format"
+    if name == "calc":
+        return _calc(args)
+    if name == "line":
+        lines = user.split("\n")
+        return lines[int(args) - 1] if args.isdigit() and 1 <= int(args) <= len(lines) else "bad format"
+    if name == "check":
+        return check(p, args)
+    return "unknown tool"
+
+
+def general_tool_pairs(p: Problem) -> list[tuple[str, str, str]]:
+    """(request, tool call, final answer) about a problem's setup, each answered with a general tool."""
+    md, setup = p.entry["metadata"], prose(p)
+    if p.task == "knights_knaves":
+        n = md["names"][len(p.question) % len(md["names"])]
+        return [(f'{setup}\nHow many times does "{n}" appear in this message? Use a tool.', f"count {n}", None)]
+    if p.task == "circuit_logic":
+        a = md["assignments"]
+        expr = "+".join(str(a[k]) for k in sorted(a))
+        return [(f"{setup}\nHow many inputs are set to 1? Use a tool.", f"calc {expr}", None)]
+    if p.task == "mini_sudoku":
+        lines = setup.split("\n")
+        k = next(i for i, ln in enumerate(lines) if ln.startswith("Solve this")) + 2 + len(p.question) % 4
+        return [(f'{setup}\nHow many times does "_" appear in this message? Use a tool.', "count _", None),
+                (f"{setup}\nWhat is line {k} of this message? Use a tool.", f"line {k}", None)]  # fmt: skip
+    return [(f'{setup}\nHow many times does "(" appear in this message? Use a tool.', "count (", None)]
+
+
 # --- stage 3: instruct + tool-call episodes (the protocol, not the skill) --------------------------------------
 
 
@@ -429,6 +477,14 @@ def instruct_episode(p: Problem, rng: random.Random) -> tuple[bytes, list[bool]]
     return _turns([(USER + q + END, False), (ASSISTANT + a + END, True)])
 
 
+def general_tool_episode(p: Problem, rng: random.Random) -> tuple[bytes, list[bool]]:
+    """Stage 3a: a request about the setup answered with a general tool: call it, read the result, answer with it."""
+    q, call, _ = rng.choice(general_tool_pairs(p))
+    r = run_tool(p, call, q)
+    return _turns([(USER + q + END, False), (ASSISTANT + CALL + call + END, True), (RESULT + r + END, False),
+                   (ASSISTANT + r + END, True)])  # fmt: skip
+
+
 def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls: int = 2) -> tuple[bytes, list[bool]]:
     """The tool protocol with no worked solution: call `check` with a candidate witness (right with p_right, else a
     near miss), read the result; `ok` -> answer in the user's format from that witness; `n broken` -> call again
@@ -440,7 +496,7 @@ def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls
     for _ in range(max_calls):
         w = right if rng.random() < p_right else (wrong_witness(p, rng) or right)
         r = check(p, w)
-        turns += [(ASSISTANT + CALL + w + END, True), (RESULT + r + END, False)]
+        turns += [(ASSISTANT + CALL + "check " + w + END, True), (RESULT + r + END, False)]
         if r == "ok":
             break
     turns.append((ASSISTANT + answer_from_witness(p, w) + END, True))
@@ -485,7 +541,8 @@ def score(p: Problem, answer: str) -> float:
     return rg_score(Example(p.task, p.question, p.answer, p.entry, p.question), answer.replace(" | ", "|"))
 
 
-def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: bool = True, rng=None) -> dict:
+def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: bool = True, rng=None,
+                user: str | None = None) -> dict:  # fmt: skip
     # rng: a numpy Generator (sampled episodes, greedy=False)
     """Play one episode on the Rust engine (FusedLM / FusedHNet): the user turn, then assistant turns; a turn that
     ends in CALL is a tool call, whose witness goes to `check` and whose result is fed back before the next
@@ -494,7 +551,7 @@ def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: 
     import numpy as np
 
     lm.reset()
-    logits = lm.prefill(list((USER + p.question + END + ASSISTANT).encode()))
+    logits = lm.prefill(list((USER + (user or p.question) + END + ASSISTANT).encode()))
     calls, gen, turn, valid = [], 0, b"", True
     while gen < max_new:
         if greedy:
@@ -523,7 +580,7 @@ def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: 
                     break
                 w += bytes([c])
             witness = w.decode("utf-8", errors="replace")
-            result = check(p, witness) if len(calls) < max_calls else "no calls left"
+            result = run_tool(p, witness, user or p.question) if len(calls) < max_calls else "no calls left"
             calls.append((witness, result))
             logits = lm.prefill(list((END + RESULT + result + END + ASSISTANT).encode()))
             turn = b""
@@ -561,14 +618,15 @@ def prose_corpus(n_per_task: int, levels=(0, 1, 2)) -> str:
 # --- stage 4: sampled agent episodes on the engine (GRPO rollouts) ------------------------------------------------
 
 
-def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, temperature: float = 1.0) -> dict:
+def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, temperature: float = 1.0,
+            user: str | None = None) -> dict:  # fmt: skip
     """One sampled episode on the engine with the real tool. Returns the whole byte sequence, a per-byte mask of the
     bytes the policy generated (user / tool bytes are context), the summed log-prob of the generated bytes under
     the engine's sampling distribution, the final answer (None if it never gave one), the tool calls and whether
     the format held. rng: a numpy Generator."""
     import numpy as np
 
-    seq = list((USER + p.question + END + ASSISTANT).encode())
+    seq = list((USER + (user or p.question) + END + ASSISTANT).encode())
     mask = [False] * len(seq)
     lm.reset()
     logits = lm.prefill(seq)
@@ -585,7 +643,7 @@ def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, tempera
         if b == ord(END):
             if in_call:  # end of a tool call: run the tool, feed its result and a new assistant turn
                 w = wit.decode("utf-8", errors="replace")
-                r = check(p, w) if len(calls) < max_calls else "no calls left"
+                r = run_tool(p, w, user or p.question) if len(calls) < max_calls else "no calls left"
                 calls.append((w, r))
                 ctx = list((RESULT + r + END + ASSISTANT).encode())
                 seq += ctx

@@ -62,20 +62,20 @@ class ScriptLM:
 def test_run_episode_executes_the_tool(probs):
     p = probs[0]
     _, witness, answer = W.solution(p)
-    lm = ScriptLM(("Work: x" + W.CALL + witness + W.END + answer + W.END).encode())
+    lm = ScriptLM((W.CALL + "check " + witness + W.END + answer + W.END).encode())
     out = W.run_episode(lm, p)
     assert out["answer"] == answer and out["valid"]
-    assert out["calls"] == [(witness, "ok")]
+    assert out["calls"] == [("check " + witness, "ok")]
 
 
 def test_rollout_records_generated_bytes_and_runs_the_tool(probs):
     p = probs[0]
     _, witness, answer = W.solution(p)
-    script = (W.CALL + witness + W.END + answer + W.END).encode()
+    script = (W.CALL + "check " + witness + W.END + answer + W.END).encode()
     lm = ScriptLM(script)
     lm.prefill = lambda toks, lm=lm: _peaked(lm)
     out = W.rollout(lm, p, np.random.default_rng(0))
-    assert out["answer"] == answer and out["calls"] == [(witness, "ok")] and out["valid"]
+    assert out["answer"] == answer and out["calls"] == [("check " + witness, "ok")] and out["valid"]
     gen = bytes(b for b, m in zip(out["seq"], out["mask"]) if m)
     assert gen == script and out["lp"] > -1e-3
     assert (W.RESULT + "ok" + W.END + W.ASSISTANT).encode() in out["seq"]
@@ -86,3 +86,17 @@ def _peaked(lm):
     lg[lm.script[min(lm.i, len(lm.script) - 1)]] = 50.0
     lm.i += 1
     return lg
+
+
+def test_general_tools(probs):
+    import random
+
+    rng = random.Random(0)
+    for p in probs:
+        for q, call, _ in W.general_tool_pairs(p):
+            r = W.run_tool(p, call, q)
+            assert r.isdigit() or (call.startswith("line") and r.strip()), (call, r)
+        data, mask = W.general_tool_episode(p, rng)
+        assert W.CALL in data.decode() and any(mask)
+    assert W.run_tool(probs[0], "calc 1+2*3", "") == "7" and W.run_tool(probs[0], "calc __import__", "") == "bad format"
+    assert W.run_tool(probs[0], "fly away", "") == "unknown tool"

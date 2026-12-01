@@ -4,9 +4,10 @@
                         the four logic tasks' rules and problem setups, no questions or answers)
     stage 2  midtrain   long-context, variable-length continued pretraining on the same data: windows of 512-4,096
                         bytes (stage 1: 128-1,024); bits per byte by position out to 8 KB
-    stage 3  sft        chat episodes with worked solutions: question, solver-written work in computable order, a
-                        `check` tool call, the tool's result, the answer; L0 -> L2 with the smooth curriculum; 30%
-                        start with a guess the tool rejects and the model fixes
+    stage 3a sft --kind general   instruct + general tool calls: requests about a problem's setup answered from the
+                        prompt, and requests answered with general tools (count, calc, line); call, read, answer
+    stage 3b sft --kind check     SFT on the explicit task tool: `check <witness>` with candidate witnesses, `ok` ->
+                        the answer in the user's format, `n broken` -> a new candidate; 20% of 3a's episodes replayed
     stage 4  grpo       the same episodes played on the Rust engine, rewarded by the Reasoning Gym verifier
 
 Every stage draws from one shared world (lilbits.agent_world), so content lines up from prose to environment. Level 3
@@ -15,7 +16,8 @@ is never trained on. The plan: https://claude.ai/artifact/Tuw1cGrnPXeiXpZQwW3Uk1
     uv run --extra rg python examples/22_agent_pipeline.py pipeline runs/22      # all four stages + summary (~50 min)
     uv run --extra rg python examples/22_agent_pipeline.py pretrain runs/22/s1.pt
     uv run --extra rg python examples/22_agent_pipeline.py midtrain runs/22/s1.pt runs/22/s2.pt
-    uv run --extra rg python examples/22_agent_pipeline.py sft runs/22/s2.pt runs/22/s3.pt
+    uv run --extra rg python examples/22_agent_pipeline.py sft runs/22/s2.pt runs/22/s3a.pt --kind general
+    uv run --extra rg python examples/22_agent_pipeline.py sft runs/22/s3a.pt runs/22/s3b.pt --kind check
 """
 
 from __future__ import annotations
@@ -305,7 +307,7 @@ def print_levels(name: str, ev: dict, metric: str = "acc") -> None:
     print(f"  {'task mean':16s} " + " / ".join(f"{100 * x:3.0f}" for x in means), flush=True)
 
 
-S3 = {"steps": 1500, "instruct_frac": 0.3, "rows": 64, "max_bytes": 65536, "lr": 1e-3, "wd": 0.01,
+S3 = {"steps": 1000, "replay_3a": 0.2, "rows": 64, "max_bytes": 65536, "lr": 1e-3, "wd": 0.01,
       "n_per_task": 3000, "wrong_first": 0.3, "replay": 0.0, "gate": 0.2, "seed": 1}  # fmt: skip
 
 
@@ -346,6 +348,13 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
                     res[f"{p.task}/L{lv}"].setdefault("instruct", []).append(
                         float(out.decode("utf-8", "replace") == ans)
                     )
+        for lv in range(4):  # general tools: the right call, and the answer that uses its result
+            for p in W.test_set(lv, n_per_task)[::4]:
+                for q, call, _ in W.general_tool_pairs(p):
+                    o = W.run_episode(lm, p, user=q, max_new=200)
+                    r = res[f"{p.task}/L{lv}"]
+                    r.setdefault("tools", []).append(float(o["answer"] == W.run_tool(p, call, q)))
+                    r.setdefault("tool_call", []).append(float(bool(o["calls"]) and o["calls"][0][0] == call))
         rng = np.random.default_rng(0)
         for lv in range(3):
             per: dict = {}
@@ -391,10 +400,18 @@ def cmd_sft(a) -> dict:
     if getattr(a, "worked", False):  # the first version: worked-solution episodes (task skill taught by SFT)
         levels = [[W.episode(p, rng, wrong_first=rng.random() < hp["wrong_first"])
                    for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
-    else:  # instruct + tool-call episodes: the protocol, no worked solutions (task skill is left to GRPO)
-        levels = [[W.instruct_episode(p, rng) if rng.random() < hp["instruct_frac"] else W.tool_episode(p, rng)
+    elif a.kind == "general":  # 3a: instructions + general tools (count, calc, line), half each
+        levels = [[W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
                    for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
-        hp["kind"] = "instruct + tool calls"
+    else:  # 3b: the explicit task tool `check`, with 20% of 3a's episodes replayed
+
+        def ep(p):
+            if rng.random() >= hp["replay_3a"]:
+                return W.tool_episode(p, rng)
+            return W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
+
+        levels = [[ep(p) for p in W.problems("train", lv, hp["n_per_task"], block=1)] for lv in range(3)]
+    hp["kind"] = "worked" if getattr(a, "worked", False) else a.kind
     if getattr(a, "self_fix", None):  # self-correction episodes from that model's own failed first attempts
         import numpy as np  # noqa: F401
 
@@ -422,7 +439,7 @@ def cmd_sft(a) -> dict:
 
 def report_agent(ckpt: str, name: str) -> dict:
     ev = engine_eval_agent(ckpt)
-    for metric in ("acc", "valid", "parsed", "fixed", "pass@k", "instruct"):
+    for metric in ("acc", "valid", "parsed", "fixed", "pass@k", "instruct", "tools", "tool_call"):
         print_levels(f"{name} {metric}", ev, metric)
     print(f"  engine: {ev['_us_per_episode']:.0f} µs / episode, {ev['_calls_per_episode']:.2f} tool calls / episode",
           flush=True)  # fmt: skip
@@ -560,60 +577,71 @@ def cmd_compare(a) -> dict:
     return res
 
 
+STAGES = (("s1", "1 pretrain"), ("s2", "2 mid-train (long context)"), ("s3a", "3a instruct + general tools"),
+          ("s3b", "3b check-tool SFT"), ("s4", "4 GRPO"))  # fmt: skip
+
+
 def cmd_pipeline(a) -> None:
-    """All four stages in order (a stage whose checkpoint exists is skipped), then the summary table."""
+    """All stages in order (a stage whose checkpoint exists is skipped), then the summary table."""
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    s1, s2, s3, s4 = (str(out / f"s{i}.pt") for i in range(1, 5))
+    f = {k: str(out / f"{k}.pt") for k, _ in STAGES}
     ns = argparse.Namespace
-    if not Path(s1).exists():
-        cmd_pretrain(ns(out=s1, steps=0, log_every=1000, compile=False))
-    if not Path(s2).exists():
-        cmd_midtrain(ns(src=s1, out=s2, steps=0, log_every=500))
-    if not Path(s3).exists():
-        cmd_sft(ns(src=s2, out=s3, steps=0, log_every=500, scratch=False, worked=False, self_fix=None,
-                   wrong_first=None))  # fmt: skip
-    if not Path(s4).exists():
-        cmd_grpo(ns(src=s3, out=s4, steps=0, log_every=20))
+    sft = {"steps": 0, "log_every": 250, "scratch": False, "worked": False, "self_fix": None, "wrong_first": None}
+    if not Path(f["s1"]).exists():
+        cmd_pretrain(ns(out=f["s1"], steps=0, log_every=1000, compile=False))
+    if not Path(f["s2"]).exists():
+        cmd_midtrain(ns(src=f["s1"], out=f["s2"], steps=0, log_every=500))
+    if not Path(f["s3a"]).exists():
+        cmd_sft(ns(src=f["s2"], out=f["s3a"], kind="general", **sft))
+    if not Path(f["s3b"]).exists():
+        cmd_sft(ns(src=f["s3a"], out=f["s3b"], kind="check", **sft))
+    if not Path(f["s4"]).exists():
+        cmd_grpo(ns(src=f["s3b"], out=f["s4"], steps=0, log_every=20))
     cmd_summary(ns(dir=a.out))
 
 
 def cmd_summary(a) -> None:
     """The one table: each stage's training cost next to what it bought, all measured on the engine."""
-    d = Path(a.dir)
-    ck = {i: torch.load(d / f"s{i}.pt", weights_only=False)["cfg"] for i in range(1, 5) if (d / f"s{i}.pt").exists()}
-    ev = {i: json.loads((d / f"s{i}.eval3.json").read_text()) for i in (3, 4) if (d / f"s{i}.eval3.json").exists()}
-    lv = lambda e, m: " / ".join(
-        f"{100 * sum(e[f'{t}/L{k}'].get(m, 0) for t in W.TASKS) / len(W.TASKS):.0f}" for k in range(4)
-    )
-    print("| stage | wall min | GPU kJ | peak VRAM GB | result |")
-    print("|---|---|---|---|---|")
-    rows = [(1, "pretrain", "pretrain", lambda c: f"bpb WikiText {c['pretrain']['bpb_wikitext']:.2f}, world prose "
-                                                    f"{c['pretrain']['bpb_world_prose']:.2f}"),
-            (2, "midtrain", "midtrain", lambda c: "bpb at 4-8 KB: WikiText "
-             f"{c['midtrain']['by_position_wikitext']['4096-8192']:.2f}, world prose "
-             f"{c['midtrain']['by_position_world_prose']['4096-8192']:.2f}"),
-            (3, "sft", "sft", lambda c: f"answers {lv(ev[3], 'acc')} %, instructions {lv(ev[3], 'instruct')} %"
-             if 3 in ev else ""),
-            (4, "grpo", "grpo", lambda c: f"answers {lv(ev[4], 'acc')} %, {ev[4]['_calls_per_episode']:.1f} calls, "
-             f"{ev[4]['_us_per_episode'] / 1e3:.1f} ms / episode" if 4 in ev else "")]  # fmt: skip
-    for i, name, key, res in rows:
-        if i in ck:
-            r = ck[i][key]
-            print(f"| {i} {name} | {r['wall_s'] / 60:.1f} | {r['gpu_energy_kj']:.0f} | "
-                  f"{r.get('peak_vram_mib', r.get('gpu_peak_alloc_mib', 0)) / 1024:.1f} | {res(ck[i])} |")  # fmt: skip
     from collections import Counter
 
+    d = Path(a.dir)
+    keys = {"s1": "pretrain", "s2": "midtrain", "s3a": "sft", "s3b": "sft", "s4": "grpo"}
+    mean = lambda e, m: " / ".join(f"{100 * sum(e[f'{t}/L{k}'].get(m, 0) for t in W.TASKS) / len(W.TASKS):.0f}"
+                                   for k in range(4))  # fmt: skip
+    print("| stage | wall min | GPU kJ | peak VRAM GB | result |")
+    print("|---|---|---|---|---|")
+    for k, name in STAGES:
+        if not (d / f"{k}.pt").exists():
+            continue
+        c = torch.load(d / f"{k}.pt", weights_only=False)["cfg"]
+        r = c[keys[k]]
+        ev_path = d / f"{k}.eval3.json"
+        if k == "s1":
+            res = f"bpb WikiText {r['bpb_wikitext']:.2f}, world prose {r['bpb_world_prose']:.2f}"
+        elif k == "s2":
+            res = (f"bpb at 4-8 KB: WikiText {r['by_position_wikitext']['4096-8192']:.2f}, world prose "
+                   f"{r['by_position_world_prose']['4096-8192']:.2f}")  # fmt: skip
+        elif ev_path.exists():
+            e = json.loads(ev_path.read_text())
+            res = (
+                f"answers {mean(e, 'acc')} %, instructions {mean(e, 'instruct')} %, general tools "
+                f"{mean(e, 'tools')} %, {e['_calls_per_episode']:.1f} calls, {e['_us_per_episode'] / 1e3:.1f} ms"
+            )
+        else:
+            res = ""
+        print(f"| {name} | {r['wall_s'] / 60:.1f} | {r['gpu_energy_kj']:.0f} | "
+              f"{r.get('peak_vram_mib', r.get('gpu_peak_alloc_mib', 0)) / 1024:.1f} | {res} |")  # fmt: skip
     base = []
-    for k in range(4):
+    for lv in range(4):
         accs = []
         for t in W.TASKS:
-            ps = [p for p in W.test_set(k) if p.task == t]
+            ps = [p for p in W.test_set(lv) if p.task == t]
             top = Counter(p.answer for p in ps).most_common(1)[0][0]
             accs.append(sum(W.score(p, top) >= 1 for p in ps) / len(ps))
         base.append(f"{100 * sum(accs) / len(accs):.0f}")
     print(f"| always the most common answer | | | | answers {' / '.join(base)} % |")
-    print("\n(answers: task mean at levels L0 / L1 / L2 / L3, L3 never trained; engine W8A8, one core)")
+    print("\n(task mean at levels L0 / L1 / L2 / L3, L3 never trained; engine W8A8, one core)")
 
 
 def main() -> None:
@@ -633,6 +661,12 @@ def main() -> None:
     f.add_argument("src", nargs="?")
     f.add_argument("out")
     f.add_argument("--scratch", action="store_true", help="control: no stages 1-2")
+    f.add_argument(
+        "--kind",
+        default="check",
+        choices=["general", "check"],
+        help="general: 3a, instructions + general tools; check: 3b, the task tool (+20% 3a replay)",
+    )
     f.add_argument("--worked", action="store_true", help="first version: worked-solution episodes instead")
     f.add_argument("--self-fix", help="add self-correction episodes from this checkpoint's own failed attempts")
     f.add_argument("--wrong-first", type=float, help=f"share of rejected-guess episodes (default {S3['wrong_first']})")
