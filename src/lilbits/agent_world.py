@@ -335,6 +335,70 @@ def episode(p: Problem, rng: random.Random | None = None, wrong_first: bool = Fa
     return data, mask
 
 
+def fix_episode(p: Problem, attempt: str, witness: str) -> tuple[bytes, list[bool]]:
+    """A self-correction episode from a model's own failed attempt (its working `attempt` and `witness`, which
+    `check` rejects): the attempt is context, not trained; the worked fix and the answer are trained."""
+    trace, right, answer = solution(p)
+    turns = [(USER + p.question + END, False), (ASSISTANT + attempt + CALL + witness + END, False),
+             (RESULT + check(p, witness) + END, False),
+             (ASSISTANT + "Fix: " + trace + CALL + right + END, True), (RESULT + check(p, right) + END, False),
+             (ASSISTANT + answer + END, True)]  # fmt: skip
+    data, mask = b"", []
+    for text, train in turns:
+        b = text.encode()
+        data += b
+        mask += [train] * len(b)
+    return data, mask
+
+
+def first_attempt(lm, p: Problem, max_new: int = 640) -> tuple[str, str] | None:
+    """The model's first assistant turn up to its tool call, greedy on the engine: (working, witness), or None."""
+    lm.reset()
+    logits = lm.prefill(list((USER + p.question + END + ASSISTANT).encode()))
+    out = bytearray()
+    while len(out) < max_new:
+        b = int(logits.argmax())
+        if b == ord(END):
+            break
+        out.append(b)
+        logits = lm.prefill([b])
+    text = out.decode("utf-8", errors="replace")
+    if CALL not in text:
+        return None
+    work, witness = text.split(CALL, 1)
+    return work, witness
+
+
+def _attempt_job(job):
+    import os
+
+    import numpy as np
+
+    from lilbits.training.engine_rollouts import _runtime
+
+    npz, cfg, probs, core = job
+    os.sched_setaffinity(0, {core})
+    lm = _runtime(dict(np.load(npz)), cfg)
+    out = []
+    for p in probs:
+        a = first_attempt(lm, p)
+        if a is not None and check(p, a[1]) not in ("ok", "bad format"):
+            out.append((p, a[0], a[1]))
+    return out
+
+
+def failed_attempts(npz: str, cfg: dict, probs: list[Problem], workers: int = 16) -> list[tuple]:
+    """(problem, working, witness) for every problem whose greedy first attempt by the exported model `npz` gives a
+    witness that parses but `check` rejects, run on `workers` CPU cores (the last ones)."""
+    import multiprocessing as mp
+    import os
+
+    cores = list(range(os.cpu_count() or 1))[-workers:]
+    jobs = [(npz, cfg, probs[i::workers], cores[i]) for i in range(workers)]
+    with mp.get_context("spawn").Pool(workers) as pool:
+        return [x for r in pool.map(_attempt_job, jobs) for x in r]
+
+
 def score(p: Problem, answer: str) -> float:
     """Reasoning Gym's verifier on a final answer (1.0 = right)."""
     from lilbits.rg_tasks import Example
@@ -344,6 +408,7 @@ def score(p: Problem, answer: str) -> float:
 
 
 def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: bool = True, rng=None) -> dict:
+    # rng: a numpy Generator (sampled episodes, greedy=False)
     """Play one episode on the Rust engine (FusedLM / FusedHNet): the user turn, then assistant turns; a turn that
     ends in CALL is a tool call, whose witness goes to `check` and whose result is fed back before the next
     assistant turn. Returns the final answer (None if the episode never gave one), the tool calls made, whether the

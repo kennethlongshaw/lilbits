@@ -312,7 +312,7 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
     """Stage 3/4 eval on the engine (W8A8, one pinned core): every test episode at L0-L3 played greedily with the
     real tool; final-answer accuracy, valid episodes, tool calls that parse, guesses fixed after `check`, tool calls
     and µs per episode; pass@k on the first k_per_task problems per task at L0-L2 (sampled episodes)."""
-    import random
+    import numpy as np
 
     lm = engine(ckpt)
     res, lat, calls = {}, [], []
@@ -330,7 +330,7 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
                 r["parsed"].extend(float(res_ != "bad format") for _, res_ in o["calls"])
                 if o["calls"] and o["calls"][0][1] != "ok":
                     r["fixed"].append(float(ok))
-        rng = random.Random(0)
+        rng = np.random.default_rng(0)
         for lv in range(3):
             per: dict = {}
             for p in W.test_set(lv, n_per_task):
@@ -367,10 +367,24 @@ def cmd_sft(a) -> dict:
         cfg = ck["cfg"]
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"]}
+    if getattr(a, "wrong_first", None) is not None:
+        hp["wrong_first"] = a.wrong_first
     rng = random.Random(hp["seed"])
     t = time.perf_counter()
     levels = [[W.episode(p, rng, wrong_first=rng.random() < hp["wrong_first"])
                for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+    if getattr(a, "self_fix", None):  # self-correction episodes from that model's own failed first attempts
+        import numpy as np  # noqa: F401
+
+        fck = torch.load(a.self_fix, weights_only=False)
+        engine(a.self_fix)  # writes the W8A8 export
+        npz = str(Path(a.self_fix).with_suffix(".w8a8.npz"))
+        for lv in range(3):
+            probs = W.problems("train", lv, hp["n_per_task"] // 2, block=2)
+            fails = W.failed_attempts(npz, fck["cfg"], probs)
+            levels[lv] += [W.fix_episode(p, work, wit) for p, work, wit in fails]
+            print(f"  L{lv}: {len(fails)} failed first attempts of {len(probs)} -> self-fix episodes", flush=True)
+        hp["self_fix"] = a.self_fix
     data_s = time.perf_counter() - t
     src = "scratch" if a.scratch else a.src
     print(f"stage 3 (from {src}): {sum(map(len, levels))} episodes over L0-L2, data built in {data_s:.0f} s",
@@ -380,11 +394,17 @@ def cmd_sft(a) -> dict:
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
     print(json.dumps({"stage": 3, "out": a.out, "wall_s": rec["wall_s"], "gpu_kj": rec["gpu_energy_kj"]}), flush=True)
-    ev = engine_eval_agent(a.out)
-    for metric in ("acc", "valid", "parsed", "fixed", "pass@k"):
-        print_levels(f"stage 3 {metric}", ev, metric)
-    print(f"  engine: {ev['_us_per_episode']:.0f} µs / episode, {ev['_calls_per_episode']:.2f} tool calls / episode")
+    report_agent(a.out, "stage 3")
     return rec
+
+
+def report_agent(ckpt: str, name: str) -> dict:
+    ev = engine_eval_agent(ckpt)
+    for metric in ("acc", "valid", "parsed", "fixed", "pass@k"):
+        print_levels(f"{name} {metric}", ev, metric)
+    print(f"  engine: {ev['_us_per_episode']:.0f} µs / episode, {ev['_calls_per_episode']:.2f} tool calls / episode",
+          flush=True)  # fmt: skip
+    return ev
 
 
 def main() -> None:
@@ -404,9 +424,16 @@ def main() -> None:
     f.add_argument("src", nargs="?")
     f.add_argument("out")
     f.add_argument("--scratch", action="store_true", help="control: no stages 1-2")
+    f.add_argument("--self-fix", help="add self-correction episodes from this checkpoint's own failed attempts")
+    f.add_argument("--wrong-first", type=float, help=f"share of rejected-guess episodes (default {S3['wrong_first']})")
     f.add_argument("--steps", type=int, default=0)
     f.add_argument("--log-every", type=int, default=250)
+    e = sub.add_parser("eval", help="engine eval of an agent checkpoint (stage 3 / 4)")
+    e.add_argument("ckpt")
     a = ap.parse_args()
+    if a.cmd == "eval":
+        report_agent(a.ckpt, Path(a.ckpt).stem)
+        return
     {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft}[a.cmd](a)
 
 
