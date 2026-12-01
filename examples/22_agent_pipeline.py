@@ -474,8 +474,13 @@ def cmd_grpo(a) -> dict:
     for q in ref.parameters():
         q.requires_grad_(False)
     hp = {**S4, "steps": a.steps or S4["steps"]}
+    if getattr(a, "train_new", False):  # only the blocks a grow added (odd main blocks); everything else frozen
+        for n, prm in model.named_parameters():
+            prm.requires_grad_(n.startswith("main.") and int(n.split(".")[1]) % 2 == 1)
+        hp["train_new"] = True
     sampler = W.AgentSampler(cfg, hp["workers"])
-    opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"])
+    opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=hp["lr"], betas=(0.9, 0.95),
+                            weight_decay=hp["wd"])  # fmt: skip
     fn = lambda x: model(x)[0]
     tlp = lambda f, x: f(x[:, :-1]).float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
     log, sample_s = [], 0.0
@@ -616,6 +621,60 @@ def cmd_grow(a) -> None:
     print(json.dumps({"grown": a.out, **cfg["grown"]}), flush=True)
 
 
+def cmd_perturb(a) -> None:
+    """Shrink and perturb (Ash & Adams 2020): every weight matrix w <- shrink x w + noise x (a fresh random init of
+    the same layer); norm gains, decay and bias vectors are left alone."""
+    torch.manual_seed(a.seed)
+    model, ck = ex20.load(a.src)
+    fresh = ex20.build(ck["cfg"]).state_dict()
+    sd = model.state_dict()
+    for k, v in sd.items():
+        if v.dim() >= 2 and k != "embed.weight":
+            sd[k] = a.shrink * v + a.noise * fresh[k]
+    model.load_state_dict(sd)
+    cfg = {**ck["cfg"], "perturbed": {"from": a.src, "shrink": a.shrink, "noise": a.noise}}
+    torch.save({"cfg": cfg, "state": model.state_dict(), "step": ck.get("step", 0), "log": ck.get("log", [])}, a.out)
+    print(json.dumps({"perturbed": a.out, **cfg["perturbed"]}), flush=True)
+
+
+def cmd_widen(a) -> None:
+    """Net2WiderNet on the main network's SwiGLU MLPs: hidden units are added by copying randomly chosen existing
+    units (their gate and up rows) and halving the copied units' down columns between original and copy, which keeps
+    the function exactly; then noise (x the rows' std) on the copies' gate / up rows breaks the symmetry."""
+    torch.manual_seed(a.seed)
+    model, ck = ex20.load(a.src)
+    cfg = dict(ck["cfg"])
+    old_h = model.main[0].mlp.gate.weight.shape[0]
+    cfg["main_mlp"] = a.hidden
+    wide = ex20.build(cfg)
+    sd_old, sd_new = model.state_dict(), wide.state_dict()
+    for k in sd_new:
+        if not (k.startswith("main.") and ".mlp." in k):
+            sd_new[k] = sd_old[k].clone()
+    extra = a.hidden - old_h
+    for i in range(cfg["n_main"]):
+        src = torch.randint(0, old_h, (extra,))
+        g, u, dn = (sd_old[f"main.{i}.mlp.{n}.weight"] for n in ("gate", "up", "down"))
+        counts = torch.bincount(src, minlength=old_h).float() + 1  # copies per original unit, itself included
+        new_g, new_u = torch.cat([g, g[src]]), torch.cat([u, u[src]])
+        new_g[old_h:] += a.noise * g.std() * torch.randn_like(new_g[old_h:])
+        new_u[old_h:] += a.noise * u.std() * torch.randn_like(new_u[old_h:])
+        split = dn / counts[None]  # each unit's outgoing weight shared equally among it and its copies
+        sd_new[f"main.{i}.mlp.gate.weight"], sd_new[f"main.{i}.mlp.up.weight"] = new_g, new_u
+        sd_new[f"main.{i}.mlp.down.weight"] = torch.cat([split, split[:, src]], 1)
+    wide.load_state_dict(sd_new)
+    model.eval()
+    wide.eval()
+    x = torch.tensor([list(W.test_set(0)[0].question.encode())])
+    with torch.no_grad():
+        diff = (wide(x)[0] - model(x)[0]).abs().max().item()
+    n_old, n_new = (sum(p.numel() for p in m.parameters()) for m in (model, wide))
+    cfg["widened"] = {"from": a.src, "main_mlp": [old_h, a.hidden], "params": [n_old, n_new], "noise": a.noise,
+                      "max_logit_diff": diff}  # fmt: skip
+    torch.save({"cfg": cfg, "state": wide.state_dict(), "step": ck.get("step", 0), "log": ck.get("log", [])}, a.out)
+    print(json.dumps({"widened": a.out, **cfg["widened"]}), flush=True)
+
+
 STAGES = (("s1", "1 pretrain"), ("s2", "2 mid-train (long context)"), ("s3a", "3a instruct + general tools"),
           ("s3b", "3b check-tool SFT"), ("s4", "4 GRPO"))  # fmt: skip
 
@@ -716,6 +775,7 @@ def main() -> None:
     g.add_argument("out")
     g.add_argument("--steps", type=int, default=0)
     g.add_argument("--log-every", type=int, default=10)
+    g.add_argument("--train-new", action="store_true", help="train only the blocks `grow` added")
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
@@ -728,6 +788,18 @@ def main() -> None:
     gw.add_argument(
         "--duplicate", action="store_true", help="instead: each new block is a copy of the trained one before it"
     )
+    pt = sub.add_parser("perturb", help="shrink and perturb a checkpoint")
+    pt.add_argument("src")
+    pt.add_argument("out")
+    pt.add_argument("--shrink", type=float, default=0.8)
+    pt.add_argument("--noise", type=float, default=0.1, help="x a fresh random init of each weight matrix")
+    pt.add_argument("--seed", type=int, default=0)
+    wd = sub.add_parser("widen", help="Net2Wider on the main network's MLPs")
+    wd.add_argument("src")
+    wd.add_argument("out")
+    wd.add_argument("--hidden", type=int, default=384)
+    wd.add_argument("--noise", type=float, default=0.01, help="x the row std, on the copied units")
+    wd.add_argument("--seed", type=int, default=0)
     pp = sub.add_parser("pipeline", help="stages 1-4 in order, then the summary table")
     pp.add_argument("out")
     sm = sub.add_parser("summary", help="the summary table of a pipeline directory")
@@ -739,7 +811,8 @@ def main() -> None:
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
     cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
-            "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow}  # fmt: skip
+            "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow,
+            "perturb": cmd_perturb, "widen": cmd_widen}  # fmt: skip
     cmds[a.cmd](a)
 
 

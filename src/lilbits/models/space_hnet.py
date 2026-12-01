@@ -49,6 +49,7 @@ class SpaceHNetConfig:
     # depth at main_loops x the main network's (per-patch, so ~1/5.9 per byte) cost. Torch only (the Rust engine runs
     # one pass).
     main_loops: int = 1
+    main_mlp: int = 0  # the main network's SwiGLU hidden width (0: 8/3 x d_main, rounded to 8)
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -67,9 +68,10 @@ def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) 
     return cap_patches(b, max_patch)
 
 
-def _gdn_stack(n: int, d: int, heads: int, conv_size: int = 1) -> nn.ModuleList:
+def _gdn_stack(n: int, d: int, heads: int, conv_size: int = 1, mlp_hidden: int | None = None) -> nn.ModuleList:
     lin = lambda i, o: nn.Linear(i, o, bias=False)
-    return nn.ModuleList(StatefulBlock(d, heads, lin, "gdn", conv_size=conv_size) for _ in range(n))
+    return nn.ModuleList(StatefulBlock(d, heads, lin, "gdn", conv_size=conv_size, mlp_hidden=mlp_hidden)
+                         for _ in range(n))  # fmt: skip
 
 
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
@@ -91,7 +93,7 @@ class SpaceHNet(nn.Module):
         self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer, cfg.conv_size)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
-        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size)
+        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
         self.n_down = nn.RMSNorm(dm)
         self.down = nn.Linear(dm, do, bias=False)
         self.residual = nn.Linear(do, do, bias=False)
