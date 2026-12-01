@@ -582,6 +582,7 @@ def cmd_grow(a) -> None:
     block at decode): a new block after each existing one, initialized near the identity: its mixer output and MLP
     down projections are their random init times --init-noise (0: exactly zero), so the grown model computes almost
     exactly what the old one did, while every weight in the new block gets gradient from the first step."""
+    torch.manual_seed(getattr(a, "seed", 0))
     model, ck = ex20.load(a.src)
     cfg = dict(ck["cfg"])
     old_n = cfg["n_main"]
@@ -591,10 +592,15 @@ def cmd_grow(a) -> None:
     for k in sd_new:
         if k.startswith("main."):
             i, rest = int(k.split(".")[1]), k.split(".", 2)[2]
-            if i % 2 == 0:  # an old block, in its old order
+            if i % 2 == 0 or a.duplicate:  # an old block in its old order, or (--duplicate) a copy of the one before
                 sd_new[k] = sd_old[f"main.{i // 2}.{rest}"].clone()
-            elif rest in ("mixer.o.weight", "mlp.down.weight"):  # near-identity: the block's output is tiny noise
-                sd_new[k] = sd_new[k] * a.init_noise
+            elif rest in ("mixer.o.weight", "mlp.down.weight"):  # the new block's output starts as noise
+                if a.noise_range:  # uniform magnitude in [lo, hi], random sign
+                    lo, hi = a.noise_range
+                    mag = torch.empty_like(sd_new[k]).uniform_(lo, hi)
+                    sd_new[k] = mag * torch.where(torch.rand_like(mag) < 0.5, -1.0, 1.0)
+                else:
+                    sd_new[k] = sd_new[k] * a.init_noise
         else:
             sd_new[k] = sd_old[k].clone()
     grown.load_state_dict(sd_new)
@@ -604,7 +610,8 @@ def cmd_grow(a) -> None:
         diff = (grown(x)[0] - model(x)[0]).abs().max().item()
     n_old, n_new = (sum(p.numel() for p in m.parameters()) for m in (model, grown))
     cfg["grown"] = {"from": a.src, "n_main": [old_n, cfg["n_main"]], "params": [n_old, n_new], "max_logit_diff": diff,
-                    "init_noise": a.init_noise}  # fmt: skip
+                    "init_noise": a.init_noise, "noise_range": a.noise_range,
+                    "duplicate": a.duplicate}  # fmt: skip
     torch.save({"cfg": cfg, "state": grown.state_dict(), "step": ck.get("step", 0), "log": ck.get("log", [])}, a.out)
     print(json.dumps({"grown": a.out, **cfg["grown"]}), flush=True)
 
@@ -716,6 +723,11 @@ def main() -> None:
     gw.add_argument("src")
     gw.add_argument("out")
     gw.add_argument("--init-noise", type=float, default=0.01, help="scale of the new blocks' output projections")
+    gw.add_argument("--noise-range", type=float, nargs=2, help="instead: output weights = random sign x U(lo, hi)")
+    gw.add_argument("--seed", type=int, default=0)
+    gw.add_argument(
+        "--duplicate", action="store_true", help="instead: each new block is a copy of the trained one before it"
+    )
     pp = sub.add_parser("pipeline", help="stages 1-4 in order, then the summary table")
     pp.add_argument("out")
     sm = sub.add_parser("summary", help="the summary table of a pipeline directory")
