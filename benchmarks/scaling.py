@@ -20,7 +20,7 @@ Families (add one by writing a `Family` adapter; nothing else changes):
     fp16      2-layer FP GDN byte LM (the baseline every crossover is measured against); knob: depth
     pocket    examples/10 PocketLM (byte patches -> looped LittleBit core with index); knobs: loops, core bpw
     looped    LoopedIndexLM on bytes directly (no patching); knobs: loops, core bpw
-    oploop    examples/13 OpLoopLM (routed operators over context + registers, FP); knob: loops
+    hybrid    examples/13 HybridLM (GDN + attention + conv branches summed per block, FP); knob: depth
 
     uv run python benchmarks/scaling.py                                  # smoke: 3 sizes, every family
     uv run python benchmarks/scaling.py --families fp16,pocket --sizes 1,2,4,8 --steps 200 --seeds 3
@@ -184,26 +184,24 @@ def _looped_stream(m):
     return prefill, step
 
 
-def _oploop_build(width, loops=4):
-    from lilbits.models.op_loop import OpLoopLM
+def _hybrid_build(width, depth=2):
+    from lilbits.models.hybrid import HybridLM
 
-    return OpLoopLM(width, loops, heads=max(2, width // 64))
-
-
-def _oploop_loss(m, x):
-    return m.loss(x, torch.ones(x.shape[0], x.shape[1] - 1))[0]
+    return HybridLM(width, depth, heads=max(2, width // 64))
 
 
-def _oploop_stream(m):
-    m.hard = True
+def _hybrid_loss(m, x):
+    return m.loss(x)[0]
 
+
+def _hybrid_stream(m):
     def prefill(x):
         c = m.new_cache()
-        m(x, cache=c)
+        m(x, c)
         return c
 
-    def step(c, xt):  # decode cache: one pass for the new byte against the cached context
-        m(xt, cache=c)
+    def step(c, xt):  # decode cache: GDN state, attention KV, conv tail
+        m(xt, c)
         return c
 
     return prefill, step
@@ -233,8 +231,8 @@ FAMILIES: dict[str, Family] = {
         stage2=_looped_stage2,
         deployable=_lut,
     ),
-    "oploop": Family(
-        "oploop", _oploop_build, _oploop_loss, _oploop_stream, {"loops": 4}, {"loops": [2, 4]}, max_width=1024
+    "hybrid": Family(
+        "hybrid", _hybrid_build, _hybrid_loss, _hybrid_stream, {"depth": 2}, {"depth": [2, 4]}, max_width=1024
     ),
 }
 

@@ -1,0 +1,176 @@
+"""Hybrid byte LM (models/hybrid.py): each block sums a Gated DeltaNet, causal attention, a short convolution and a
+re-read of the input (the hidden state projects a query over the byte embeddings; the result goes back into the
+hidden state), run side by side, then a SwiGLU. No router: every branch sees every byte, each has one learned gain
+per block, and training decides what each technique is used for. Compared against an attention-only stack of about
+the same size.
+
+Training stages (each model gets the same):
+    pretrain  next-byte LM (--pretrain-steps) on a mix of Shakespeare and dense op streams (--dense-frac): key-value
+              recall with many queries, copying, running counts, trained on every byte an op can predict
+    mixed     SFT on generated problems drawn from every task (--mixed-steps)
+    SFT       the chosen task alone (--steps)
+
+    models   hybrid   gdn + attn + conv + reread branches per block (--layers blocks, --branches to pick a subset)
+             attn     attention-only blocks (--attn-layers, default 2 x --layers: about the same parameters)
+    tasks    (op_tasks.py, Shakespeare character names)
+             lookup   "AGE OF X: A 17, X 13, ... =>" -> 13
+             count    "COUNT X: X, Y, X, ... =>" -> 2
+             argmax   "OLDEST: A 17, B 13, ... =>" -> the oldest name
+             sort     "SORT: ... =>" -> names in order
+             path     "EDGES: A-B, ...; PATH A C =>" -> "A B C" (any shortest path scores 1, a longer valid one 0.5)
+    test     exact-match score on held-out problems, Shakespeare test-split bits per byte, learned branch gains
+    infer    answer latency, prefill and per-byte decode cost with the cache
+
+    uv run python examples/13_hybrid_lm.py --task count
+    uv run python examples/13_hybrid_lm.py --task lookup --epochs 1 --threads 4
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+
+import torch
+import torch.nn.functional as F
+
+from lilbits.measure import Meter
+from lilbits.models.hybrid import BRANCHES, HybridLM
+from lilbits.op_tasks import TASKS, dense_stream, make, score
+from lilbits.runner import Example, fit, run
+from lilbits.shakespeare import ShakespeareBytes, segment_tensors, text_of
+
+
+def add_args(ap):
+    ap.add_argument("--task", default="count", choices=list(TASKS))
+    ap.add_argument("--d", type=int, default=96)
+    ap.add_argument("--layers", type=int, default=2)
+    ap.add_argument("--attn-layers", type=int, default=0, help="attention-only baseline depth (0: 2 x --layers)")
+    ap.add_argument("--branches", default=",".join(BRANCHES), help=f"hybrid branches, comma-separated: {BRANCHES}")
+    ap.add_argument("--pretrain-steps", type=int, default=2, help="LM steps (default: smoke run)")
+    ap.add_argument("--dense-frac", type=float, default=0.5, help="pretrain: share of rows from dense op streams")
+    ap.add_argument("--mixed-steps", type=int, default=2, help="SFT steps on problems from every task")
+    ap.add_argument("--steps", type=int, default=4, help="SFT steps on --task (default: smoke run)")
+    ap.add_argument("--batch", type=int, default=4)
+    ap.add_argument("--seq", type=int, default=200)
+    ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--eval", type=int, default=6)
+    ap.add_argument(
+        "--epochs",
+        type=float,
+        default=0.0,
+        help="> 0: pretrain = epochs x corpus / (batch x seq) steps; mixed = epochs x 4000 problems / batch; SFT = "
+        "epochs x --problems / batch",
+    )
+    ap.add_argument("--schedule", default="constant", choices=["constant", "cosine"])
+    ap.add_argument("--problems", type=int, default=4000, help="generated problems per task epoch (SFT)")
+    ap.add_argument("--level", type=int, default=1, choices=[0, 1], help="0: easy curriculum start (1-letter names)")
+
+
+def build(args, meta):
+    torch.manual_seed(args.seed)
+    return {
+        "hybrid": HybridLM(args.d, args.layers, args.branches.split(",")),
+        "attn": HybridLM(args.d, args.attn_layers or 2 * args.layers, ("attn",)),
+    }
+
+
+def rows(exs):
+    return [[(e.prompt, False), ((e.answer + "\n").encode(), True)] for e in exs]
+
+
+def train_fn(models, args, fab):
+    if args.epochs > 0:
+        args.pretrain_steps = max(1, round(args.epochs * len(text_of("train")) / (args.batch * args.seq)))
+        args.mixed_steps = max(1, round(args.epochs * 4000 / args.batch))
+        args.steps = max(1, round(args.epochs * args.problems / args.batch))
+    corpus = ShakespeareBytes("train", seed=args.seed)
+    names = list(TASKS)
+
+    def pretrain(i):
+        """Shakespeare (every byte trained) and dense op streams (only the bytes an op can predict trained)."""
+        n_text = round(args.batch * (1 - args.dense_frac))
+        r = [[(bytes(x.tolist()), True)] for x in corpus.sample(n_text, args.seq)] if n_text else []
+        rng = random.Random(20_000 + i)
+        r += [dense_stream(rng, args.seq + 1) for _ in range(args.batch - n_text)]
+        return segment_tensors(r, args.seq)
+
+    def mixed(i):
+        rng = random.Random(10_000 + i)
+        return segment_tensors(
+            rows([make(names[(i + j) % len(names)], rng, args.level) for j in range(args.batch)]), args.seq
+        )
+
+    def task(i):
+        rng = random.Random(i)
+        return segment_tensors(rows([make(args.task, rng, args.level) for _ in range(args.batch)]), args.seq)
+
+    out: dict = {}
+    for name, model in models.items():
+        for stage, batch_fn, steps in (
+            ("pretrain", pretrain, args.pretrain_steps),
+            ("mixed", mixed, args.mixed_steps),
+            ("SFT", task, args.steps),
+        ):
+            if not steps:
+                continue
+            with Meter() as m:
+                info = fit(fab, model, batch_fn, lambda mod, b: mod.loss(*b), steps, lr=args.lr, schedule=args.schedule)
+            out[f"{name}: {stage}"] = {**info, **m.as_dict()}
+    return out, {}
+
+
+@torch.no_grad()
+def bits_per_byte(model, seq: int, windows: int = 200) -> float:
+    data = ShakespeareBytes("test").data
+    tot = n = 0
+    for s in range(0, min(len(data) - seq - 1, windows * seq), seq):
+        x = data[s : s + seq + 1][None]
+        tot += F.cross_entropy(model(x[:, :-1])[0], x[0, 1:], reduction="sum").item()
+        n += seq
+    return tot / n / math.log(2)
+
+
+def test_fn(models, args):
+    rng = random.Random(99_999)
+    held = [make(args.task, rng, args.level) for _ in range(args.eval)]
+    out: dict = {"task": args.task}
+    for name, model in models.items():
+        out[name] = {
+            "score": sum(score(args.task, model.complete(e.prompt), e) for e in held) / len(held),
+            "shakespeare_bpb": bits_per_byte(model, args.seq),
+        }
+        if len(model.branches) > 1:
+            out[name]["branch_gain_by_block"] = model.gains()
+    return out
+
+
+@torch.no_grad()
+def infer_fn(models, args):
+    e = make(args.task, random.Random(123), args.level)
+    prompt = torch.tensor(list(ShakespeareBytes("test").data[: args.seq].tolist()))[None]
+    out = {}
+    for name, model in models.items():
+        with Meter() as m:
+            ans = model.complete(e.prompt, 24)
+        cache = model.new_cache()
+        t0 = time.perf_counter()
+        logits = model(prompt, cache)
+        t1 = time.perf_counter()
+        for _ in range(64):
+            logits = model(logits[:, -1:].argmax(-1), cache)
+        t2 = time.perf_counter()
+        out[name] = {
+            "answer_ms": m.wall_s * 1e3,
+            "answer": ans,
+            "reference": e.answer,
+            f"prefill_{args.seq}_ms": (t1 - t0) * 1e3,
+            "decode_ms_per_byte": (t2 - t1) * 1e3 / 64,
+        }
+    return out
+
+
+EXAMPLE = Example("13_hybrid_lm", __doc__ or "", add_args, build, train_fn, test_fn, infer_fn, runtime_args=("eval",))
+
+if __name__ == "__main__":
+    run(EXAMPLE)

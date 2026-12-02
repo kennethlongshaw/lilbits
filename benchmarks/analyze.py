@@ -1,12 +1,10 @@
-"""Look inside trained checkpoints of example 10 (pocket LM) and example 13 (operator loop).
+"""Look inside trained checkpoints of example 10 (pocket LM).
 
     uv run python benchmarks/analyze.py pocket --ckpt results/ckpt/10_pocket_lm.pt
-    uv run python benchmarks/analyze.py oploop --ckpt results/ckpt/13_operator_loop.pt
 
 pocket: deployed bytes by part; time / FLOPs / resident memory by part for prefill and for streaming decode
 (native and LUT); bits per byte when exiting after 1..N loops; per-loop state change; LittleBit layer health;
 patch boundaries; which index blocks retrieval reaches; MTP acceptance per draft position.
-oploop: router entropy per loop, op usage per loop on right vs wrong answers, expected-chain rate.
 Writes results/analysis/<name>.{md,json}.
 """
 
@@ -16,9 +14,7 @@ import argparse
 import importlib.util
 import json
 import math
-import random
 import sys
-from collections import Counter
 from pathlib import Path
 
 import torch
@@ -32,7 +28,6 @@ from lilbits.analysis import (
     loop_convergence,
     patch_report,
     profile_parts,
-    router_entropy,
 )
 from lilbits.measure import size_report
 from lilbits.runner import load
@@ -150,41 +145,6 @@ def analyze_pocket(ckpt: str, threads: int) -> dict:
     return out
 
 
-@torch.no_grad()
-def analyze_oploop(ckpt: str, threads: int) -> dict:
-    from lilbits.op_tasks import chain_match, make, score
-
-    models, args = load_models("13_operator_loop", ckpt, threads)
-    rng = random.Random(4242)
-    exs = [make(args.task, rng) for _ in range(40)]
-    out: dict = {"task": args.task}
-    for name, m in models.items():
-        right, wrong = [Counter() for _ in range(m.n_loops)], [Counter() for _ in range(m.n_loops)]
-        hits, chains, ent = 0.0, 0.0, [0.0] * m.n_loops
-        for e in exs:
-            ans, trace = m.complete(e.prompt)
-            s = score(args.task, ans, e)
-            hits += s
-            chains += chain_match(args.task, trace)
-            for i, op in enumerate(trace):
-                (right if s == 1.0 else wrong)[i][op] += 1
-            saved = (m.hard, m.tau)
-            m.hard, m.tau = False, 1.0  # soft router probabilities for entropy
-            x = torch.tensor(list(e.prompt))[None]
-            _, probs = m(x, generator=torch.Generator().manual_seed(0))
-            m.hard, m.tau = saved
-            for i, p in enumerate(probs):
-                ent[i] += router_entropy(p[:, -1:])
-        out[name] = {
-            "score": hits / len(exs),
-            "expected_chain_rate": chains / len(exs),
-            "router_entropy_by_loop": [v / len(exs) for v in ent],
-            "ops_when_right": [dict(c.most_common(3)) for c in right],
-            "ops_when_wrong": [dict(c.most_common(3)) for c in wrong],
-        }
-    return out
-
-
 def to_md(title: str, d: dict) -> str:
     lines = [f"# {title}", ""]
 
@@ -210,13 +170,13 @@ def to_md(title: str, d: dict) -> str:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("what", choices=["pocket", "oploop"])
+    ap.add_argument("what", choices=["pocket"])
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
     torch.set_num_threads(args.threads)
-    res = analyze_pocket(args.ckpt, args.threads) if args.what == "pocket" else analyze_oploop(args.ckpt, args.threads)
+    res = analyze_pocket(args.ckpt, args.threads)
     name = args.out or f"{args.what}_{Path(args.ckpt).stem}"
     out = ROOT / "results" / "analysis" / name
     out.parent.mkdir(parents=True, exist_ok=True)

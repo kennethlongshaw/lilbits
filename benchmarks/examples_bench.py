@@ -64,10 +64,8 @@ RUNS: list[tuple] = [
         "12 Shakespeare task: needle, looped index LM",
         ["examples/12_shakespeare_tasks.py", "--task", "needle", "--model", "looped"],
     ),
-    ("13 operator loop vs attention loop: sort", ["examples/13_operator_loop.py", "--task", "sort"]),
-    ("13 operator loop vs attention loop: count", ["examples/13_operator_loop.py", "--task", "count"]),
-    ("13 operator loop vs attention loop: who_said", ["examples/13_operator_loop.py", "--task", "who_said"]),
-    ("13 operator loop vs attention loop: who_next", ["examples/13_operator_loop.py", "--task", "who_next"]),
+    ("13 hybrid vs attention: count", ["examples/13_hybrid_lm.py", "--task", "count"]),
+    ("13 hybrid vs attention: lookup", ["examples/13_hybrid_lm.py", "--task", "lookup"]),
     ("16 sleep LM: N=1 / 2 / 4", ["examples/16_sleep_lm.py"]),
     ("18 sleep consolidation vs SFT", ["examples/18_sleep_consolidation.py"]),
 ]
