@@ -7,7 +7,9 @@ z_{t+D}, which reads the future; here every pair looks back (tests/test_grassman
 
 Models (models/grassmann_lm.py, the paper's post-LN backbone; both have learned positions and a tied byte head):
     attention     d x layers, 4 heads (the baseline)
-    grassmann     same backbone, mixer rank r, offsets {1, 2, 4, 8, 12, 16} (the paper's 6-layer schedule)
+    grassmann     same backbone, mixer rank r, offsets {1, 2, 4, 8, 12, 16} (the paper's 6-layer schedule);
+                  --per-offset gives each offset its own Plücker projection (not in the paper; it closes most of the
+                  gap to attention, results/grassmann/README.md)
 
     uv run python examples/20_grassmann_lm.py train runs/grass/attn.pt --arch attention
     uv run python examples/20_grassmann_lm.py train runs/grass/g32.pt --arch grassmann --rank 32
