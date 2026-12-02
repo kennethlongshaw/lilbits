@@ -63,3 +63,42 @@ rounds, median.
 - On lookup, the retrieval task the re-read targets, it is better on all 3 seeds: answer loss 1.23 to 1.29 vs 1.42,
   and exact match 0.06 to 0.09 vs 0.05. These scores are still near the floor (100 problems each).
 - Decode is 24% slower at this size: one more branch costs more than the narrower width saves.
+
+## Gated re-read (2026-12-02)
+
+`--gate-reread` adds one per-byte gate per block on the re-read, sigmoid(w . h + b), that scales its output. In
+training the gate is soft, with a usage penalty of 0.05 x mean gate. At inference the re-read is skipped below 0.5,
+and then only the byte's key / value is cached. Two variants share one pretrain per seed. "Penalty" uses the usage
+penalty alone. "Penalty + task" adds `--gate-task` in the mixed and SFT stages: a BCE that pushes the gate open on
+lookup answer bytes and shut on every byte of the other tasks. Setup: d 88, 380k params, the same budget, 3 seeds.
+"Open" is the share of (block, byte) gates at 0.5 or above.
+
+| | always-on re-read | gated, penalty | gated, penalty + task |
+|---|---|---|---|
+| bpb (seeds 0 / 1 / 2) | 2.419 / 2.420 / 2.420 | 2.428 / 2.433 / 2.432 | (same pretrain) |
+| open on Shakespeare test text | 100% | 1.5 / 1.6 / 1.7% | (same pretrain) |
+| open after mixed: lookup answers | 100% | 33 / 33 / 33% | 10 / 18 / 35% |
+| open after mixed: count answers | 100% | 25 / 25 / 25% | 14 / 21 / 25% |
+| open after mixed: argmax / sort / path answers | 100% | 1 to 2% | 0 to 0.5% |
+| open after mixed: prompts | 100% | 2 to 10% | 0% |
+| lookup SFT: open on answers | 100% | 33% | 100% |
+| lookup answer loss | 1.23 / 1.25 / 1.29 | 1.35 / 1.33 / 1.36 | 1.37 / 1.33 / 1.29 |
+| lookup exact match | 0.06 / 0.06 / 0.09 | 0.04 / 0.04 / 0.03 | 0.03 / 0.02 / 0.05 |
+| count exact match | 0.41 | 0.41 | 0.41 |
+
+Decode was timed on 1 thread, interleaved, over 20 rounds. This VM is noisy, so the minimum is used. Results:
+re-read never skipped 2.98 ms / byte, always skipped 2.71, always-on re-read 2.63, hybrid without re-read (d 96)
+2.04.
+
+- With the usage penalty alone, the gate learns on its own to open where an answer starts. On lookup it opens on
+  1 of the 3 answer bytes, and on count on 1 of 2. It opens on under 2% of Shakespeare text and on 1 to 2% of
+  the other tasks' answers.
+- The task target closes the gate on prompts and on argmax / sort / path. It does not teach the gate to tell
+  lookup answers from count answers: after the mixed stage both open about equally (10 to 35% vs 14 to 25%).
+  Per-task SFT then sets the gate fully open (lookup) or fully shut (count), because each task's SFT trains
+  only one target.
+- Gating does not help lookup. Answer loss is 1.29 to 1.37 against 1.23 to 1.29 always on, and exact match is
+  0.02 to 0.05 against 0.06 to 0.09. Text bpb also rises by 0.011.
+- Gating barely saves decode time at this size. A skipped step still computes the gate and caches the byte's
+  key / value (projection, norm, RoPE). So skipping every step saves only about 9%, and the gated model is
+  no faster than the always-on one. Per-step cost here is mostly op overhead, not FLOPs.

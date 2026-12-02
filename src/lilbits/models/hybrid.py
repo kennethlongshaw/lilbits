@@ -10,9 +10,14 @@
         the byte embeddings, not the hidden state), and the result is added back into the hidden state: each block
         can go back to the raw text with what it now knows.
 
-There is no router: every branch runs on every byte, and each has one learned scalar gain per block (init 1 / the
-number of branches). Training decides what each branch is used for. `branches=("attn",)` gives a plain transformer
-to compare against.
+With gate_reread=True the re-read gets a per-byte gate, sigmoid(w . h + b), that scales its output: soft in training
+(with a usage penalty, and optionally a target that says where reading again should help), and below
+`gate_threshold` at inference the re-read is skipped for that byte (its keys / values, which are just projections
+of the byte embedding, are still cached). That is the one learned switch in the model.
+
+Apart from that gate there is no router: every branch runs on every byte, and each has one learned scalar gain per
+block (init 1 / the number of branches). Training decides what each branch is used for. `branches=("attn",)` gives a
+plain transformer to compare against.
 
 Decode keeps one cache per block (GDN state, attention and reread keys / values, the conv's last kernel-1 inputs),
 so a new byte costs one pass over itself.
@@ -70,6 +75,16 @@ class CachedAttention(nn.Module):
         return self.o(y.transpose(1, 2).reshape(B, T, C))
 
 
+def append_kv(att: CachedAttention, src: torch.Tensor, cache: dict) -> None:
+    """Cache src's keys / values without running the query side (a skipped re-read step)."""
+    B, T, _ = src.shape
+    pos0 = 0 if cache.get("k") is None else cache["k"].shape[2]
+    k, v = (t.view(B, T, att.h, -1).transpose(1, 2) for t in att.kv(src).chunk(2, -1))
+    k = rope(att.k_norm(k), pos0)
+    cache["k"] = k if not pos0 else torch.cat([cache["k"], k], 2)
+    cache["v"] = v if not pos0 else torch.cat([cache["v"], v], 2)
+
+
 class ConvBranch(nn.Module):
     """in-projection -> causal depthwise conv -> SiLU -> out-projection."""
 
@@ -91,9 +106,16 @@ class ConvBranch(nn.Module):
 
 
 class HybridBlock(nn.Module):
-    def __init__(self, d: int, heads: int, branches, conv: int):
+    def __init__(self, d: int, heads: int, branches, conv: int, gate_reread: bool = False):
         super().__init__()
         self.names = tuple(branches)
+        self.read_gate = None
+        if gate_reread and "reread" in self.names:
+            self.read_gate = nn.Linear(d, 1)
+            nn.init.zeros_(self.read_gate.weight)
+            nn.init.constant_(self.read_gate.bias, 1.0)  # starts open (0.73), the penalty closes what is not needed
+        self.gate_threshold = 0.5
+        self.last_gate: torch.Tensor | None = None  # (B, T) gate values of the last forward
         mods = {
             "gdn": lambda: GatedDeltaNet(d, heads, Linear, conv_size=1),
             "attn": lambda: CachedAttention(d, heads),
@@ -115,6 +137,15 @@ class HybridBlock(nn.Module):
                 out, s = self.branch[name](h, initial_state=None if c is None else c.get("S"), return_state=True)
                 if c is not None:
                     c["S"] = s
+            elif name == "reread" and self.read_gate is not None:
+                gate = torch.sigmoid(self.read_gate(h)).squeeze(-1)  # (B, T)
+                self.last_gate = gate
+                if not self.training:
+                    gate = gate * (gate >= self.gate_threshold)
+                if c is not None and x.shape[1] == 1 and not bool((gate > 0).any()):
+                    append_kv(self.branch[name], inp, c)  # skipped: cache the byte's key / value only
+                    continue
+                out = gate[..., None] * self.branch[name](h, c, src=inp)
             elif name == "reread":
                 out = self.branch[name](h, c, src=inp)
             else:
@@ -125,12 +156,15 @@ class HybridBlock(nn.Module):
 
 
 class HybridLM(nn.Module):
-    def __init__(self, d: int = 96, layers: int = 2, branches=BRANCHES, heads: int = 2, conv: int = 4):
+    def __init__(
+        self, d: int = 96, layers: int = 2, branches=BRANCHES, heads: int = 2, conv: int = 4, gate_reread: bool = False
+    ):
         super().__init__()
         self.branches = tuple(branches)
+        self.gated = gate_reread and "reread" in self.branches
         self.embed = nn.Embedding(256, d)
         nn.init.normal_(self.embed.weight, std=0.02)
-        self.blocks = nn.ModuleList(HybridBlock(d, heads, branches, conv) for _ in range(layers))
+        self.blocks = nn.ModuleList(HybridBlock(d, heads, branches, conv, gate_reread) for _ in range(layers))
         self.norm = nn.RMSNorm(d)
 
     def new_cache(self) -> list[dict]:
@@ -143,13 +177,40 @@ class HybridLM(nn.Module):
             h = blk(h, inp, None if cache is None else cache[i])
         return self.norm(h) @ self.embed.weight.t()
 
-    def loss(self, x: torch.Tensor, mask: torch.Tensor | None = None):
-        """Next-byte CE over x (B, T+1), averaged over positions where mask (B, T) is set (all if None)."""
+    def gates(self) -> list[torch.Tensor]:
+        """Re-read gate values (B, T) per block from the last forward (empty if the re-read is not gated)."""
+        return [b.last_gate for b in self.blocks if b.last_gate is not None]
+
+    def loss(
+        self,
+        x: torch.Tensor,
+        mask: torch.Tensor | None = None,
+        gate_target: torch.Tensor | None = None,
+        gate_l1: float = 0.0,
+        gate_weight: float = 1.0,
+    ):
+        """Next-byte CE over x (B, T+1), averaged over positions where mask (B, T) is set (all if None).
+        Gated re-read: gate_l1 x mean gate (a usage cost), and with gate_target (B, T) in {-1, 0, 1} a BCE that
+        pushes the gate open where the target is 1 and shut where it is 0 (-1: no target), x gate_weight."""
         logits = self(x[:, :-1])
         ce = F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten(), reduction="none")
         w = torch.ones_like(ce) if mask is None else mask.flatten().to(ce.dtype)
         loss = (ce * w).sum() / w.sum().clamp_min(1)
-        return loss, {"ce": loss.item()}
+        info = {"ce": loss.item()}
+        gs = self.gates()
+        if gs:
+            g = torch.stack(gs)  # (blocks, B, T)
+            info["gate_mean"] = g.mean().item()
+            if gate_l1:
+                loss = loss + gate_l1 * g.mean()
+            if gate_target is not None:
+                sel = (gate_target >= 0).expand_as(g)
+                if sel.any():
+                    t = gate_target.clamp_min(0).to(g.dtype).expand_as(g)
+                    bce = F.binary_cross_entropy(g[sel].clamp(1e-6, 1 - 1e-6), t[sel])
+                    info["gate_bce"] = bce.item()
+                    loss = loss + gate_weight * bce
+        return loss, info
 
     def gains(self) -> dict[str, list[float]]:
         """Learned branch gains per block: how much each technique ended up contributing (|gain|)."""

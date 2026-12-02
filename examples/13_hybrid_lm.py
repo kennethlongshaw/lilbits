@@ -21,6 +21,9 @@ Training stages (each model gets the same):
     test     exact-match score on held-out problems, Shakespeare test-split bits per byte, learned branch gains
     infer    answer latency, prefill and per-byte decode cost with the cache
 
+    --gate-reread puts a per-byte gate on the re-read (skipped at inference when it is below 0.5) with a usage
+    penalty (--gate-l1); --gate-task also trains the gate open on lookup answers and shut on the other tasks.
+
     uv run python examples/13_hybrid_lm.py --task count
     uv run python examples/13_hybrid_lm.py --task lookup --epochs 1 --threads 4
 """
@@ -65,12 +68,22 @@ def add_args(ap):
     ap.add_argument("--schedule", default="constant", choices=["constant", "cosine"])
     ap.add_argument("--problems", type=int, default=4000, help="generated problems per task epoch (SFT)")
     ap.add_argument("--level", type=int, default=1, choices=[0, 1], help="0: easy curriculum start (1-letter names)")
+    ap.add_argument("--gate-reread", action="store_true", help="per-byte gate on the re-read, skipped below 0.5")
+    ap.add_argument("--gate-l1", type=float, default=0.05, help="gated re-read: usage penalty on the mean gate")
+    ap.add_argument(
+        "--gate-task",
+        action="store_true",
+        help="gated re-read: in the mixed / SFT stages, train the gate open on lookup answer bytes and shut on "
+        "every byte of the other tasks",
+    )
 
 
 def build(args, meta):
     torch.manual_seed(args.seed)
     return {
-        "hybrid": HybridLM(args.d, args.layers, args.branches.split(",")),
+        "hybrid": HybridLM(
+            args.d, args.layers, args.branches.split(","), gate_reread=getattr(args, "gate_reread", False)
+        ),
         "attn": HybridLM(args.d, args.attn_layers or 2 * args.layers, ("attn",)),
     }
 
@@ -95,15 +108,28 @@ def train_fn(models, args, fab):
         r += [dense_stream(rng, args.seq + 1) for _ in range(args.batch - n_text)]
         return segment_tensors(r, args.seq)
 
+    def with_gate_target(tasks, rng):
+        """Rows for these tasks; with --gate-task also the re-read gate target (B, T): 1 on lookup answer
+        positions, 0 on every position of the other tasks, -1 (no target) elsewhere."""
+        x, mk = segment_tensors(rows([make(t, rng, args.level) for t in tasks]), args.seq)
+        if not args.gate_task:
+            return x, mk
+        target = torch.full(mk.shape, -1, dtype=torch.long)
+        for i, t in enumerate(tasks):
+            if t == "lookup":
+                target[i][mk[i].bool()] = 1
+            else:
+                target[i] = 0
+        return x, mk, target
+
     def mixed(i):
-        rng = random.Random(10_000 + i)
-        return segment_tensors(
-            rows([make(names[(i + j) % len(names)], rng, args.level) for j in range(args.batch)]), args.seq
-        )
+        return with_gate_target([names[(i + j) % len(names)] for j in range(args.batch)], random.Random(10_000 + i))
 
     def task(i):
-        rng = random.Random(i)
-        return segment_tensors(rows([make(args.task, rng, args.level) for _ in range(args.batch)]), args.seq)
+        return with_gate_target([args.task] * args.batch, random.Random(i))
+
+    def loss(mod, b):
+        return mod.loss(b[0], b[1], gate_target=b[2] if len(b) > 2 else None, gate_l1=args.gate_l1)
 
     out: dict = {}
     for name, model in models.items():
@@ -115,7 +141,7 @@ def train_fn(models, args, fab):
             if not steps:
                 continue
             with Meter() as m:
-                info = fit(fab, model, batch_fn, lambda mod, b: mod.loss(*b), steps, lr=args.lr, schedule=args.schedule)
+                info = fit(fab, model, batch_fn, loss, steps, lr=args.lr, schedule=args.schedule)
             out[f"{name}: {stage}"] = {**info, **m.as_dict()}
     return out, {}
 
@@ -142,6 +168,14 @@ def test_fn(models, args):
         }
         if len(model.branches) > 1:
             out[name]["branch_gain_by_block"] = model.gains()
+        if model.gated:  # share of (block, byte) re-read gates open on the answer bytes vs the prompt bytes
+            x, mk = segment_tensors(rows(held), args.seq)
+            model(x[:, :-1])
+            g = torch.stack(model.gates()).ge(0.5).float()
+            out[name]["reread_open"] = {
+                "answer": g[:, mk.bool()].mean().item(),
+                "prompt": g[:, (x[:, :-1] != 0) & ~mk.bool()].mean().item(),
+            }
     return out
 
 
