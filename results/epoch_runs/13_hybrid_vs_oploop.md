@@ -46,3 +46,20 @@ input, not from the hidden state), and the result is added back into the hidden 
   (`13_epoch_summary.md`) showed the same.
 - bpb after the task stages rises to 10 to 12 for every model, because those stages train only answer bytes.
   That is why bpb is reported after pretraining.
+
+## Re-read at equal parameters (2026-12-02)
+
+To match the 378k hybrid, the re-read hybrid was narrowed from d 96 to d 88, giving 380k params. It was trained on the
+same budget and data with 3 init seeds (0, 1, 2). Decode was timed on 1 thread, interleaved with the hybrid over 15
+rounds, median.
+
+| model | params | bpb (per seed) | lookup answer loss | lookup | count | decode ms / byte |
+|---|---|---|---|---|---|---|
+| hybrid, d 96 (gdn + attn + conv) | 378k | 2.407 (seed 0) | 1.42 | 0.05 | 0.41 | 2.28 |
+| hybrid + reread, d 88 | 380k | 2.419 / 2.420 / 2.420 | 1.23 / 1.25 / 1.29 | 0.06 / 0.06 / 0.09 | 0.41 | 2.82 |
+
+- At equal parameters the re-read is slightly worse on bpb, by 0.013. The spread across seeds is 0.001, so the
+  gap is larger than the seed noise. The hybrid without re-read has only one seed, though.
+- On lookup, the retrieval task the re-read targets, it is better on all 3 seeds: answer loss 1.23 to 1.29 vs 1.42,
+  and exact match 0.06 to 0.09 vs 0.05. These scores are still near the floor (100 problems each).
+- Decode is 24% slower at this size: one more branch costs more than the narrower width saves.
