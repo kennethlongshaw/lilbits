@@ -90,3 +90,26 @@ not comparable to the Rust engine's 76K B/s decode for the flagship. Small diffe
     uv run python examples/20_grassmann_lm.py table runs/grass/*.pt
 
 Raw results: `runs.json` (every run, with loss curves) and `speed.jsonl`.
+
+## Over byte patches: Grassmann as the space H-Net's main network (2026-12-02)
+
+`examples/flagship_edge_lm.py train ... --arch hnet --main-mixer grassmann [--main-rank R] [--main-shared]` swaps
+the H-Net's main GDN stack for pre-norm Grassmann blocks (`models/space_hnet.py`, `GrassmannBlock`). The main network
+steps once per word (5.9 bytes / patch), so offset 16 reaches about 16 words back. The flagship H-Net recipe was used:
+enc 1x64, main 4x96, dec 3x64, conv 4, FineWeb-Edu, 20 bytes / param, one seed.
+
+| main network | params | held-out bpb | train s / step |
+|---|---|---|---|
+| GDN (the flagship H-Net; reproduces its 2.1239) | 0.74M | 2.1239 | 0.52 |
+| Grassmann r22, shared projection (paper) | 0.72M | 2.1249 | 0.52 |
+| no token mixing at all (control: the main network is a per-word SwiGLU) | 0.73M | 2.1263 | 0.42 |
+| Grassmann r10, per-offset projections | 0.73M | 2.1314 | 0.51 |
+
+**All four tie, the control included.** At this size and data budget, the main network's mixing across words adds
+nothing measurable. The per-byte GDN encoder and decoder carry the context, and the main network works as a per-word
+MLP. So this setup cannot rank GDN against Grassmann. It also means the flagship H-Net could drop its main-network
+mixer for free (fewer params and state), or that its main network needs more data or width before mixing pays off.
+
+Eager speed (1 thread, untrained): Grassmann main prefill 19.4K / 28.8K / 26.3K B/s at 256 / 1024 / 4096 against
+GDN's 17.2K / 23.3K / 23.6K. Streaming decode (conv 1) takes 1.27 vs 1.35 ms/B, because the per-byte encoder and
+decoder dominate it. The main state is 2.5 KB (r10) or 5.6 KB (r22) against 37 KB.
