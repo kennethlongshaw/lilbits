@@ -57,12 +57,21 @@ class CachedAttention(nn.Module):
         self.q, self.kv, self.o = Linear(d, d), Linear(d, 2 * d), Linear(d, d)
         self.q_norm, self.k_norm = nn.RMSNorm(d // heads), nn.RMSNorm(d // heads)
 
-    def forward(self, x: torch.Tensor, cache: dict | None = None, src: torch.Tensor | None = None) -> torch.Tensor:
+    def keys_values(self, src: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """src (B, T, d) -> normed keys and values (B, H, T, D), before RoPE."""
+        B, T, _ = src.shape
+        k, v = (t.view(B, T, self.h, -1).transpose(1, 2) for t in self.kv(src).chunk(2, -1))
+        return self.k_norm(k), v
+
+    def forward(
+        self, x: torch.Tensor, cache: dict | None = None, src: torch.Tensor | None = None, kv=None
+    ) -> torch.Tensor:
+        """kv: precomputed (keys, values) from `keys_values` (or a byte table) instead of projecting src."""
         B, T, C = x.shape
-        q = self.q(x).view(B, T, self.h, -1).transpose(1, 2)
-        k, v = (t.view(B, T, self.h, -1).transpose(1, 2) for t in self.kv(x if src is None else src).chunk(2, -1))
+        q = self.q_norm(self.q(x).view(B, T, self.h, -1).transpose(1, 2))
+        k, v = kv if kv is not None else self.keys_values(x if src is None else src)
         pos0 = 0 if cache is None or cache.get("k") is None else cache["k"].shape[2]
-        q, k = rope(self.q_norm(q), pos0), rope(self.k_norm(k), pos0)
+        q, k = rope(q, pos0), rope(k, pos0)
         if cache is not None:
             if pos0:
                 k, v = torch.cat([cache["k"], k], 2), torch.cat([cache["v"], v], 2)
@@ -75,12 +84,10 @@ class CachedAttention(nn.Module):
         return self.o(y.transpose(1, 2).reshape(B, T, C))
 
 
-def append_kv(att: CachedAttention, src: torch.Tensor, cache: dict) -> None:
-    """Cache src's keys / values without running the query side (a skipped re-read step)."""
-    B, T, _ = src.shape
+def append_kv(cache: dict, k: torch.Tensor, v: torch.Tensor) -> None:
+    """Cache keys (normed, before RoPE) and values without running the query side (a skipped re-read step)."""
     pos0 = 0 if cache.get("k") is None else cache["k"].shape[2]
-    k, v = (t.view(B, T, att.h, -1).transpose(1, 2) for t in att.kv(src).chunk(2, -1))
-    k = rope(att.k_norm(k), pos0)
+    k = rope(k, pos0)
     cache["k"] = k if not pos0 else torch.cat([cache["k"], k], 2)
     cache["v"] = v if not pos0 else torch.cat([cache["v"], v], 2)
 
@@ -137,17 +144,23 @@ class HybridBlock(nn.Module):
                 out, s = self.branch[name](h, initial_state=None if c is None else c.get("S"), return_state=True)
                 if c is not None:
                     c["S"] = s
-            elif name == "reread" and self.read_gate is not None:
-                gate = torch.sigmoid(self.read_gate(h)).squeeze(-1)  # (B, T)
-                self.last_gate = gate
-                if not self.training:
-                    gate = gate * (gate >= self.gate_threshold)
-                if c is not None and x.shape[1] == 1 and not bool((gate > 0).any()):
-                    append_kv(self.branch[name], inp, c)  # skipped: cache the byte's key / value only
-                    continue
-                out = gate[..., None] * self.branch[name](h, c, src=inp)
             elif name == "reread":
-                out = self.branch[name](h, c, src=inp)
+                att = self.branch[name]
+                kv = None
+                if c is not None and "tab" in c:  # decode: keys / values of a byte come from a 256-row table
+                    ids = cache["ids"]
+                    kv = (c["tab"][0][ids].transpose(1, 2), c["tab"][1][ids].transpose(1, 2))
+                if self.read_gate is None:
+                    out = att(h, c, src=inp, kv=kv)
+                else:
+                    gate = torch.sigmoid(self.read_gate(h)).squeeze(-1)  # (B, T)
+                    self.last_gate = gate
+                    if not self.training:
+                        gate = gate * (gate >= self.gate_threshold)
+                    if c is not None and x.shape[1] == 1 and not bool((gate > 0).any()):
+                        append_kv(c, *(kv or att.keys_values(inp)))  # skipped: cache the byte's key / value only
+                        continue
+                    out = gate[..., None] * att(h, c, src=inp, kv=kv)
             else:
                 out = self.branch[name](h, c)
             y = y + g * out
@@ -167,13 +180,23 @@ class HybridLM(nn.Module):
         self.blocks = nn.ModuleList(HybridBlock(d, heads, branches, conv, gate_reread) for _ in range(layers))
         self.norm = nn.RMSNorm(d)
 
+    @torch.no_grad()
     def new_cache(self) -> list[dict]:
-        return [{} for _ in self.blocks]
+        """Per-block decode cache. The re-read's keys / values depend only on the byte (RoPE is applied after), so
+        each block gets a 256-row table of them and a decode step looks them up instead of projecting."""
+        caches: list[dict] = [{} for _ in self.blocks]
+        if "reread" in self.branches:
+            for c, blk in zip(caches, self.blocks, strict=True):
+                k, v = blk.branch["reread"].keys_values(self.embed.weight[None])  # (1, H, 256, D)
+                c["reread"] = {"tab": (k[0].transpose(0, 1), v[0].transpose(0, 1))}  # (256, H, D)
+        return caches
 
     def forward(self, x: torch.Tensor, cache: list[dict] | None = None) -> torch.Tensor:
         """x (B, T) bytes -> logits (B, T, 256). With a cache (new_cache), x continues the cached bytes."""
         h = inp = self.embed(x)
         for i, blk in enumerate(self.blocks):
+            if cache is not None:
+                cache[i]["ids"] = x
             h = blk(h, inp, None if cache is None else cache[i])
         return self.norm(h) @ self.embed.weight.t()
 
@@ -191,7 +214,8 @@ class HybridLM(nn.Module):
     ):
         """Next-byte CE over x (B, T+1), averaged over positions where mask (B, T) is set (all if None).
         Gated re-read: gate_l1 x mean gate (a usage cost), and with gate_target (B, T) in {-1, 0, 1} a BCE that
-        pushes the gate open where the target is 1 and shut where it is 0 (-1: no target), x gate_weight."""
+        pushes the gate open where the target is 1 and shut where it is 0 (-1: no target), x gate_weight; the two
+        classes are weighted equally."""
         logits = self(x[:, :-1])
         ce = F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten(), reduction="none")
         w = torch.ones_like(ce) if mask is None else mask.flatten().to(ce.dtype)
@@ -204,10 +228,16 @@ class HybridLM(nn.Module):
             if gate_l1:
                 loss = loss + gate_l1 * g.mean()
             if gate_target is not None:
-                sel = (gate_target >= 0).expand_as(g)
-                if sel.any():
-                    t = gate_target.clamp_min(0).to(g.dtype).expand_as(g)
-                    bce = F.binary_cross_entropy(g[sel].clamp(1e-6, 1 - 1e-6), t[sel])
+                # Balanced: the mean over "open" targets and the mean over "shut" targets count equally, so a few
+                # answer bytes are not outweighed by the many bytes of the other rows.
+                t = gate_target.expand_as(g)
+                terms = [
+                    F.binary_cross_entropy(g[t == v].clamp(1e-6, 1 - 1e-6), torch.full_like(g[t == v], float(v)))
+                    for v in (0, 1)
+                    if (t == v).any()
+                ]
+                if terms:
+                    bce = torch.stack(terms).mean()
                     info["gate_bce"] = bce.item()
                     loss = loss + gate_weight * bce
         return loss, info

@@ -64,7 +64,7 @@ rounds, median.
   and exact match 0.06 to 0.09 vs 0.05. These scores are still near the floor (100 problems each).
 - Decode is 24% slower at this size: one more branch costs more than the narrower width saves.
 
-## Gated re-read (2026-12-02)
+## Gated re-read, first try (2026-12-02): superseded, three setup bugs (see the next section)
 
 `--gate-reread` adds one per-byte gate per block on the re-read, sigmoid(w . h + b), that scales its output. In
 training the gate is soft, with a usage penalty of 0.05 x mean gate. At inference the re-read is skipped below 0.5,
@@ -103,3 +103,50 @@ re-read never skipped 2.98 ms / byte, always skipped 2.71, always-on re-read 2.6
 - Gating barely saves decode time at this size. A skipped step still computes the gate and caches the byte's
   key / value (projection, norm, RoPE). So skipping every step saves only about 9%, and the gated model is
   no faster than the always-on one. Per-step cost here is mostly op overhead, not FLOPs.
+
+## Gated re-read, fixed (2026-12-02)
+
+The first try had three bugs:
+1. The usage penalty ran during pretraining. The gate shut (1.5% open on text) before the re-read had learned
+   anything, so the re-read stayed undertrained.
+2. The gate target was imbalanced. A mixed batch has a few lookup answer bytes marked "open" against thousands of
+   bytes marked "shut", so the BCE was almost all "shut".
+3. A skipped decode step still ran the key / value projection.
+
+The fixes:
+1. No penalty in pretraining.
+2. A balanced BCE, where the open and shut classes each count half.
+3. The re-read's keys / values depend only on the byte, because RoPE is applied after, so `new_cache` builds a
+   256-row table per block and decode looks them up.
+
+Same setup otherwise: d 88, 380k params, 3 seeds.
+
+| | always-on re-read | gated, penalty | gated, penalty + task |
+|---|---|---|---|
+| bpb (seeds 0 / 1 / 2) | 2.419 / 2.420 / 2.420 | 2.410 / 2.427 / 2.420 | (same pretrain) |
+| open on text after pretrain (no penalty yet) | 100% | 42 / 53 / 39% | (same pretrain) |
+| open after mixed: lookup answers | 100% | 49 / 82 / 53% | **100 / 100 / 100%** |
+| open after mixed: count answers | 100% | 25 / 92 / 67% | 52 / 56 / 75% |
+| open after mixed: argmax / sort / path answers | 100% | 7 to 21% | 6 to 13% |
+| open after mixed: prompts | 100% | 9 to 30% | 4 to 16% |
+| lookup answer loss after mixed (no task SFT) | - | 1.48 / 1.47 / 1.48 | 1.48 / 1.47 / 1.48 |
+| lookup answer loss after lookup SFT | 1.23 / 1.25 / 1.29 | 1.34 / 1.32 / 1.41 | 1.31 / 1.34 / 1.25 |
+| lookup exact match after lookup SFT | 0.06 / 0.06 / 0.09 | 0.02 / 0.05 / 0.03 | 0.03 / 0.02 / 0.04 |
+| count exact match | 0.41 | 0.41 | 0.41 |
+
+Train soft, test hard: with the 0.5 skip threshold vs the soft gate everywhere, lookup answer loss is unchanged on
+3 of 4 checked models. The exception is penalty-only seed 0: 1.27 soft vs 1.34 hard.
+
+Decode was timed on 1 thread, interleaved, over 20 rounds, with the median reported. This VM is noisy (min vs
+median differ by up to 30%). Never skip: 3.77 ms / byte. Always skip: 3.20. Always-on re-read: 3.74. Hybrid
+without re-read (d 96): 2.68. The trained penalty + task gate (seed 0) opens on 7.6% of Shakespeare text bytes.
+
+- The task signal now works on routing. The gate opens on every lookup answer byte on all 3 seeds. It opens on half
+  to three quarters of count answers, on 6 to 13% of the other tasks' answers and on 4 to 16% of prompts.
+- It does not make lookup better. Answer loss after lookup SFT is 1.25 to 1.34 vs 1.23 to 1.29 always on, and
+  exact match is lower. Every model is near the floor on exact match at this budget, so lookup quality is
+  unresolved at this scale.
+- bpb is the same as always-on (2.410 to 2.427 vs 2.419 to 2.420).
+- Skipping now saves about 15% of a decode step. The gated model at 7.6% open on text is still about 20% slower
+  than the hybrid without a re-read. At 380k params a step's cost is mostly per-op overhead: the gate, the table
+  lookup, RoPE and the cache append still run on a skipped byte.

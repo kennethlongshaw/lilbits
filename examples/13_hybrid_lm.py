@@ -22,7 +22,8 @@ Training stages (each model gets the same):
     infer    answer latency, prefill and per-byte decode cost with the cache
 
     --gate-reread puts a per-byte gate on the re-read (skipped at inference when it is below 0.5) with a usage
-    penalty (--gate-l1); --gate-task also trains the gate open on lookup answers and shut on the other tasks.
+    penalty (--gate-l1, from the mixed stage on); --gate-task also trains the gate open on lookup answers and shut on
+    the other tasks (balanced BCE).
 
     uv run python examples/13_hybrid_lm.py --task count
     uv run python examples/13_hybrid_lm.py --task lookup --epochs 1 --threads 4
@@ -33,6 +34,7 @@ from __future__ import annotations
 import math
 import random
 import time
+from functools import partial
 
 import torch
 import torch.nn.functional as F
@@ -69,7 +71,12 @@ def add_args(ap):
     ap.add_argument("--problems", type=int, default=4000, help="generated problems per task epoch (SFT)")
     ap.add_argument("--level", type=int, default=1, choices=[0, 1], help="0: easy curriculum start (1-letter names)")
     ap.add_argument("--gate-reread", action="store_true", help="per-byte gate on the re-read, skipped below 0.5")
-    ap.add_argument("--gate-l1", type=float, default=0.05, help="gated re-read: usage penalty on the mean gate")
+    ap.add_argument(
+        "--gate-l1",
+        type=float,
+        default=0.05,
+        help="gated re-read: usage penalty on the mean gate (mixed and SFT stages)",
+    )
     ap.add_argument(
         "--gate-task",
         action="store_true",
@@ -128,8 +135,8 @@ def train_fn(models, args, fab):
     def task(i):
         return with_gate_target([args.task] * args.batch, random.Random(i))
 
-    def loss(mod, b):
-        return mod.loss(b[0], b[1], gate_target=b[2] if len(b) > 2 else None, gate_l1=args.gate_l1)
+    def loss(mod, b, l1=args.gate_l1):
+        return mod.loss(b[0], b[1], gate_target=b[2] if len(b) > 2 else None, gate_l1=l1)
 
     out: dict = {}
     for name, model in models.items():
@@ -141,7 +148,9 @@ def train_fn(models, args, fab):
             if not steps:
                 continue
             with Meter() as m:
-                info = fit(fab, model, batch_fn, loss, steps, lr=args.lr, schedule=args.schedule)
+                # no gate penalty while pretraining: the re-read has to learn something before the gate can judge it
+                fn = partial(loss, l1=0.0) if stage == "pretrain" else loss
+                info = fit(fab, model, batch_fn, fn, steps, lr=args.lr, schedule=args.schedule)
             out[f"{name}: {stage}"] = {**info, **m.as_dict()}
     return out, {}
 
