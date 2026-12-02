@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dense 301 ce 1.933 {'step': 301, 'resid_rms': [2.443]}
+dense 602 ce 1.757 {'step': 602, 'resid_rms': [3.497]}
+dense 903 ce 1.657 {'step': 903, 'resid_rms': [4.258]}
+dense 1204 ce 1.591 {'step': 1204, 'resid_rms': [4.789]}
+dense 1505 ce 1.557 {'step': 1505, 'resid_rms': [4.953]}
+dense 1806 ce 1.529 {'step': 1806, 'resid_rms': [5.043]}
+dense 2107 ce 1.490 {'step': 2107, 'resid_rms': [4.988]}
+dense 2408 ce 1.453 {'step': 2408, 'resid_rms': [4.855]}
+dense 2709 ce 1.433 {'step': 2709, 'resid_rms': [4.739]}
+dense 3010 ce 1.441 {'step': 3010, 'resid_rms': [4.669]}
+dense 3018 ce 1.435 {'step': 3018, 'resid_rms': [4.664]}
+
+== train ==
+  dense                            {steps: 3018, stage_ends: None, ce_curve: [2.6212049952377114, 1.8053568748144613, 1.6828431267278932, 1.6135266864814632, 1.577314168511831, 1.5333661565748957, 1.4918157709793396, 1.467930764850984, 1.4469739812553126, 1.435317889796539], monitor: [{'step': 301, 'resid_rms': [2.443]}, {'step': 602, 'resid_rms': [3.497]}, {'step': 903, 'resid_rms': [4.258]}, {'step': 1204, 'resid_rms': [4.789]}, {'step': 1505, 'resid_rms': [4.953]}, {'step': 1806, 'resid_rms': [5.043]}, {'step': 2107, 'resid_rms': [4.988]}, {'step': 2408, 'resid_rms': [4.855]}, {'step': 2709, 'resid_rms': [4.739]}, {'step': 3010, 'resid_rms': [4.669]}, {'step': 3018, 'resid_rms': [4.664]}], wall_s: 3168, cpu_s: 3134, cpu_util: 0.9894, peak_extra_mib: 822.9, params: 630112, train_bytes: 12361728, bytes_per_param: 19.62}
+  wall_s                           3173
+  cpu_s                            3139
+  cpu_util                         0.9894
+  peak_extra_mib                   1309
+
+== test ==
+  dense                            {bpb: 2.086, params: 630112, monitor: {resid_rms: [4.614]}}
+  wall_s                           4.975
+  cpu_s                            4.761
+  cpu_util                         0.9571
+  peak_extra_mib                   56.46
+
+== infer ==
+  threads                          1
+  dense                            {params: 630112, fp16_bytes: 1260224, int8_bytes_approx: 630112, loops_1: {prefill_bytes_per_s: 1.385e+04, decode_ms_per_byte: 1.883, decode_cpu_ms_per_byte: 1.876, active_weights_per_byte: 630016}, sample:  show that the company of the Constitution of the South of t, wall_s: 0.4879, cpu_s: 0.4848, cpu_util: 0.9935, peak_extra_mib: 5.336}
+  wall_s                           0.6168
+  cpu_s                            0.6037
+  cpu_util                         0.9788
+  peak_extra_mib                   9.539
+
+== size ==
+  dense                            {params: 630112, weight_ram_bytes: 2520448, deployed_bytes: 1.26e+06}
+  checkpoint_file_bytes            2552975
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dense": {"steps": 3018, "stage_ends": null, "ce_curve": [2.6212049952377114, 1.8053568748144613, 1.6828431267278932, 1.6135266864814632, 1.577314168511831, 1.5333661565748957, 1.4918157709793396, 1.467930764850984, 1.4469739812553126, 1.435317889796539], "monitor": [{"step": 301, "resid_rms": [2.443]}, {"step": 602, "resid_rms": [3.497]}, {"step": 903, "resid_rms": [4.258]}, {"step": 1204, "resid_rms": [4.789]}, {"step": 1505, "resid_rms": [4.953]}, {"step": 1806, "resid_rms": [5.043]}, {"step": 2107, "resid_rms": [4.988]}, {"step": 2408, "resid_rms": [4.855]}, {"step": 2709, "resid_rms": [4.739]}, {"step": 3010, "resid_rms": [4.669]}, {"step": 3018, "resid_rms": [4.664]}], "wall_s": 3167.9325951729998, "cpu_s": 3134.374638903, "cpu_util": 0.9894069853881574, "peak_extra_mib": 822.89453125, "params": 630112, "train_bytes": 12361728, "bytes_per_param": 19.618302777918846}, "wall_s": 3173.01020248, "cpu_s": 3139.321110706, "cpu_util": 0.9893826084304209, "peak_extra_mib": 1308.9921875}, "test": {"dense": {"bpb": 2.085518357139371, "params": 630112, "monitor": {"resid_rms": [4.614]}}, "wall_s": 4.974751423999805, "cpu_s": 4.761095051999746, "cpu_util": 0.9570518496724656, "peak_extra_mib": 56.45703125}, "infer": {"threads": 1, "dense": {"params": 630112, "fp16_bytes": 1260224, "int8_bytes_approx": 630112, "loops_1": {"prefill_bytes_per_s": 13851.9248711174, "decode_ms_per_byte": 1.883046328124749, "decode_cpu_ms_per_byte": 1.8761404296867568, "active_weights_per_byte": 630016}, "sample": " show that the company of the Constitution of the South of t", "wall_s": 0.48790451399963786, "cpu_s": 0.48475076800013994, "cpu_util": 0.993536140968148, "peak_extra_mib": 5.3359375}, "wall_s": 0.6167844029996559, "cpu_s": 0.6037050650002129, "cpu_util": 0.9787943113739045, "peak_extra_mib": 9.5390625}, "size": {"dense": {"params": 630112, "weight_ram_bytes": 2520448, "deployed_bytes": 1260224.0}, "checkpoint_file_bytes": 2552975}}
