@@ -1,0 +1,1193 @@
+run,task,level,metric,value
+always the most common answer,knights_knaves,L0,acc,1
+always the most common answer,circuit_logic,L0,acc,53
+always the most common answer,mini_sudoku,L0,acc,3
+always the most common answer,course_schedule,L0,acc,50
+always the most common answer,knights_knaves,L1,acc,1
+always the most common answer,circuit_logic,L1,acc,57
+always the most common answer,mini_sudoku,L1,acc,4
+always the most common answer,course_schedule,L1,acc,54
+always the most common answer,knights_knaves,L2,acc,1
+always the most common answer,circuit_logic,L2,acc,53
+always the most common answer,mini_sudoku,L2,acc,4
+always the most common answer,course_schedule,L2,acc,51
+always the most common answer,knights_knaves,L3,acc,1
+always the most common answer,circuit_logic,L3,acc,59
+always the most common answer,mini_sudoku,L3,acc,4
+always the most common answer,course_schedule,L3,acc,54
+"control, GRPO 200",knights_knaves,L0,acc,0
+"control, GRPO 200",knights_knaves,L1,acc,0
+"control, GRPO 200",knights_knaves,L2,acc,0
+"control, GRPO 200",knights_knaves,L3,acc,0
+"control, GRPO 200",circuit_logic,L0,acc,75
+"control, GRPO 200",circuit_logic,L1,acc,81
+"control, GRPO 200",circuit_logic,L2,acc,78
+"control, GRPO 200",circuit_logic,L3,acc,72
+"control, GRPO 200",mini_sudoku,L0,acc,0
+"control, GRPO 200",mini_sudoku,L1,acc,0
+"control, GRPO 200",mini_sudoku,L2,acc,0
+"control, GRPO 200",mini_sudoku,L3,acc,1
+"control, GRPO 200",course_schedule,L0,acc,82
+"control, GRPO 200",course_schedule,L1,acc,50
+"control, GRPO 200",course_schedule,L2,acc,41
+"control, GRPO 200",course_schedule,L3,acc,54
+"control, GRPO 200",knights_knaves,L0,pass@k,0
+"control, GRPO 200",knights_knaves,L1,pass@k,0
+"control, GRPO 200",knights_knaves,L2,pass@k,0
+"control, GRPO 200",circuit_logic,L0,pass@k,96
+"control, GRPO 200",circuit_logic,L1,pass@k,96
+"control, GRPO 200",circuit_logic,L2,pass@k,100
+"control, GRPO 200",mini_sudoku,L0,pass@k,0
+"control, GRPO 200",mini_sudoku,L1,pass@k,0
+"control, GRPO 200",mini_sudoku,L2,pass@k,0
+"control, GRPO 200",course_schedule,L0,pass@k,96
+"control, GRPO 200",course_schedule,L1,pass@k,96
+"control, GRPO 200",course_schedule,L2,pass@k,84
+"control, GRPO 200",knights_knaves,L0,instruct,61
+"control, GRPO 200",knights_knaves,L1,instruct,51
+"control, GRPO 200",knights_knaves,L2,instruct,61
+"control, GRPO 200",knights_knaves,L3,instruct,32
+"control, GRPO 200",circuit_logic,L0,instruct,60
+"control, GRPO 200",circuit_logic,L1,instruct,58
+"control, GRPO 200",circuit_logic,L2,instruct,36
+"control, GRPO 200",circuit_logic,L3,instruct,14
+"control, GRPO 200",mini_sudoku,L0,instruct,24
+"control, GRPO 200",mini_sudoku,L1,instruct,6
+"control, GRPO 200",mini_sudoku,L2,instruct,34
+"control, GRPO 200",mini_sudoku,L3,instruct,12
+"control, GRPO 200",course_schedule,L0,instruct,40
+"control, GRPO 200",course_schedule,L1,instruct,26
+"control, GRPO 200",course_schedule,L2,instruct,38
+"control, GRPO 200",course_schedule,L3,instruct,2
+"control, GRPO 200",knights_knaves,L0,tools,24
+"control, GRPO 200",knights_knaves,L1,tools,24
+"control, GRPO 200",knights_knaves,L2,tools,44
+"control, GRPO 200",knights_knaves,L3,tools,28
+"control, GRPO 200",circuit_logic,L0,tools,92
+"control, GRPO 200",circuit_logic,L1,tools,84
+"control, GRPO 200",circuit_logic,L2,tools,56
+"control, GRPO 200",circuit_logic,L3,tools,68
+"control, GRPO 200",mini_sudoku,L0,tools,64
+"control, GRPO 200",mini_sudoku,L1,tools,56
+"control, GRPO 200",mini_sudoku,L2,tools,68
+"control, GRPO 200",mini_sudoku,L3,tools,28
+"control, GRPO 200",course_schedule,L0,tools,92
+"control, GRPO 200",course_schedule,L1,tools,100
+"control, GRPO 200",course_schedule,L2,tools,96
+"control, GRPO 200",course_schedule,L3,tools,60
+"control, GRPO 200",knights_knaves,L0,tool_call,0
+"control, GRPO 200",knights_knaves,L1,tool_call,8
+"control, GRPO 200",knights_knaves,L2,tool_call,20
+"control, GRPO 200",knights_knaves,L3,tool_call,0
+"control, GRPO 200",circuit_logic,L0,tool_call,88
+"control, GRPO 200",circuit_logic,L1,tool_call,76
+"control, GRPO 200",circuit_logic,L2,tool_call,36
+"control, GRPO 200",circuit_logic,L3,tool_call,20
+"control, GRPO 200",mini_sudoku,L0,tool_call,100
+"control, GRPO 200",mini_sudoku,L1,tool_call,100
+"control, GRPO 200",mini_sudoku,L2,tool_call,100
+"control, GRPO 200",mini_sudoku,L3,tool_call,96
+"control, GRPO 200",course_schedule,L0,tool_call,100
+"control, GRPO 200",course_schedule,L1,tool_call,100
+"control, GRPO 200",course_schedule,L2,tool_call,100
+"control, GRPO 200",course_schedule,L3,tool_call,100
+"control, GRPO 200",knights_knaves,L0,fixed,0
+"control, GRPO 200",knights_knaves,L1,fixed,0
+"control, GRPO 200",knights_knaves,L2,fixed,0
+"control, GRPO 200",knights_knaves,L3,fixed,0
+"control, GRPO 200",circuit_logic,L0,fixed,75
+"control, GRPO 200",circuit_logic,L1,fixed,82
+"control, GRPO 200",circuit_logic,L2,fixed,79
+"control, GRPO 200",circuit_logic,L3,fixed,72
+"control, GRPO 200",mini_sudoku,L0,fixed,0
+"control, GRPO 200",mini_sudoku,L1,fixed,0
+"control, GRPO 200",mini_sudoku,L2,fixed,0
+"control, GRPO 200",mini_sudoku,L3,fixed,0
+"control, GRPO 200",course_schedule,L0,fixed,77
+"control, GRPO 200",course_schedule,L1,fixed,49
+"control, GRPO 200",course_schedule,L2,fixed,40
+"control, GRPO 200",course_schedule,L3,fixed,54
+"control, GRPO 400",knights_knaves,L0,acc,0
+"control, GRPO 400",knights_knaves,L1,acc,0
+"control, GRPO 400",knights_knaves,L2,acc,0
+"control, GRPO 400",knights_knaves,L3,acc,0
+"control, GRPO 400",circuit_logic,L0,acc,78
+"control, GRPO 400",circuit_logic,L1,acc,76
+"control, GRPO 400",circuit_logic,L2,acc,67
+"control, GRPO 400",circuit_logic,L3,acc,68
+"control, GRPO 400",mini_sudoku,L0,acc,0
+"control, GRPO 400",mini_sudoku,L1,acc,0
+"control, GRPO 400",mini_sudoku,L2,acc,0
+"control, GRPO 400",mini_sudoku,L3,acc,0
+"control, GRPO 400",course_schedule,L0,acc,75
+"control, GRPO 400",course_schedule,L1,acc,48
+"control, GRPO 400",course_schedule,L2,acc,49
+"control, GRPO 400",course_schedule,L3,acc,48
+"control, GRPO 400",knights_knaves,L0,pass@k,0
+"control, GRPO 400",knights_knaves,L1,pass@k,0
+"control, GRPO 400",knights_knaves,L2,pass@k,0
+"control, GRPO 400",circuit_logic,L0,pass@k,88
+"control, GRPO 400",circuit_logic,L1,pass@k,92
+"control, GRPO 400",circuit_logic,L2,pass@k,96
+"control, GRPO 400",mini_sudoku,L0,pass@k,0
+"control, GRPO 400",mini_sudoku,L1,pass@k,4
+"control, GRPO 400",mini_sudoku,L2,pass@k,0
+"control, GRPO 400",course_schedule,L0,pass@k,92
+"control, GRPO 400",course_schedule,L1,pass@k,52
+"control, GRPO 400",course_schedule,L2,pass@k,76
+"control, GRPO 400",knights_knaves,L0,instruct,64
+"control, GRPO 400",knights_knaves,L1,instruct,52
+"control, GRPO 400",knights_knaves,L2,instruct,57
+"control, GRPO 400",knights_knaves,L3,instruct,33
+"control, GRPO 400",circuit_logic,L0,instruct,46
+"control, GRPO 400",circuit_logic,L1,instruct,54
+"control, GRPO 400",circuit_logic,L2,instruct,38
+"control, GRPO 400",circuit_logic,L3,instruct,12
+"control, GRPO 400",mini_sudoku,L0,instruct,22
+"control, GRPO 400",mini_sudoku,L1,instruct,6
+"control, GRPO 400",mini_sudoku,L2,instruct,32
+"control, GRPO 400",mini_sudoku,L3,instruct,12
+"control, GRPO 400",course_schedule,L0,instruct,42
+"control, GRPO 400",course_schedule,L1,instruct,24
+"control, GRPO 400",course_schedule,L2,instruct,42
+"control, GRPO 400",course_schedule,L3,instruct,2
+"control, GRPO 400",knights_knaves,L0,tools,12
+"control, GRPO 400",knights_knaves,L1,tools,24
+"control, GRPO 400",knights_knaves,L2,tools,16
+"control, GRPO 400",knights_knaves,L3,tools,28
+"control, GRPO 400",circuit_logic,L0,tools,80
+"control, GRPO 400",circuit_logic,L1,tools,88
+"control, GRPO 400",circuit_logic,L2,tools,60
+"control, GRPO 400",circuit_logic,L3,tools,32
+"control, GRPO 400",mini_sudoku,L0,tools,64
+"control, GRPO 400",mini_sudoku,L1,tools,58
+"control, GRPO 400",mini_sudoku,L2,tools,72
+"control, GRPO 400",mini_sudoku,L3,tools,36
+"control, GRPO 400",course_schedule,L0,tools,96
+"control, GRPO 400",course_schedule,L1,tools,96
+"control, GRPO 400",course_schedule,L2,tools,96
+"control, GRPO 400",course_schedule,L3,tools,56
+"control, GRPO 400",knights_knaves,L0,tool_call,0
+"control, GRPO 400",knights_knaves,L1,tool_call,0
+"control, GRPO 400",knights_knaves,L2,tool_call,8
+"control, GRPO 400",knights_knaves,L3,tool_call,4
+"control, GRPO 400",circuit_logic,L0,tool_call,72
+"control, GRPO 400",circuit_logic,L1,tool_call,76
+"control, GRPO 400",circuit_logic,L2,tool_call,28
+"control, GRPO 400",circuit_logic,L3,tool_call,20
+"control, GRPO 400",mini_sudoku,L0,tool_call,100
+"control, GRPO 400",mini_sudoku,L1,tool_call,100
+"control, GRPO 400",mini_sudoku,L2,tool_call,100
+"control, GRPO 400",mini_sudoku,L3,tool_call,96
+"control, GRPO 400",course_schedule,L0,tool_call,100
+"control, GRPO 400",course_schedule,L1,tool_call,100
+"control, GRPO 400",course_schedule,L2,tool_call,100
+"control, GRPO 400",course_schedule,L3,tool_call,100
+"control, GRPO 400",knights_knaves,L0,fixed,0
+"control, GRPO 400",knights_knaves,L1,fixed,0
+"control, GRPO 400",knights_knaves,L2,fixed,0
+"control, GRPO 400",knights_knaves,L3,fixed,0
+"control, GRPO 400",circuit_logic,L0,fixed,79
+"control, GRPO 400",circuit_logic,L1,fixed,77
+"control, GRPO 400",circuit_logic,L2,fixed,69
+"control, GRPO 400",circuit_logic,L3,fixed,68
+"control, GRPO 400",mini_sudoku,L3,fixed,0
+"control, GRPO 400",course_schedule,L0,fixed,68
+"control, GRPO 400",course_schedule,L1,fixed,47
+"control, GRPO 400",course_schedule,L2,fixed,48
+"control, GRPO 400",course_schedule,L3,fixed,47
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,acc,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,acc,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,acc,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L3,acc,0
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,acc,69
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,acc,79
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,acc,80
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L3,acc,75
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,acc,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,acc,1
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,acc,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L3,acc,0
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,acc,86
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,acc,56
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,acc,46
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L3,acc,53
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,pass@k,88
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,pass@k,92
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,pass@k,100
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,pass@k,0
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,pass@k,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,pass@k,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,pass@k,92
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,instruct,64
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,instruct,45
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,instruct,63
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L3,instruct,32
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,instruct,48
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,instruct,56
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,instruct,36
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L3,instruct,12
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,instruct,24
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,instruct,2
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,instruct,32
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L3,instruct,12
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,instruct,32
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,instruct,30
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,instruct,34
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L3,instruct,2
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,tools,40
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,tools,28
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,tools,48
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L3,tools,20
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,tools,80
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,tools,84
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,tools,60
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L3,tools,48
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,tools,60
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,tools,64
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,tools,68
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L3,tools,36
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,tools,96
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,tools,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,tools,92
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L3,tools,48
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,tool_call,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,tool_call,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,tool_call,16
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L3,tool_call,4
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,tool_call,72
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,tool_call,72
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,tool_call,28
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L3,tool_call,20
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,tool_call,98
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L3,tool_call,96
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L3,tool_call,100
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L0,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L1,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L2,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",knights_knaves,L3,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L0,fixed,78
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L1,fixed,80
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L2,fixed,80
+"grow late, near-identity (x0.01), GRPO 200",circuit_logic,L3,fixed,75
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L0,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L1,fixed,25
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L2,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",mini_sudoku,L3,fixed,0
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L0,fixed,84
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L1,fixed,55
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L2,fixed,46
+"grow late, near-identity (x0.01), GRPO 200",course_schedule,L3,fixed,53
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,acc,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,acc,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,acc,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L3,acc,0
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,acc,78
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,acc,81
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,acc,80
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L3,acc,85
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L0,acc,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L1,acc,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L2,acc,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L3,acc,0
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,acc,91
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,acc,61
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,acc,37
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L3,acc,49
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,pass@k,88
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,pass@k,92
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,pass@k,96
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L0,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L1,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L2,pass@k,0
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,pass@k,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,pass@k,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,pass@k,88
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,instruct,63
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,instruct,60
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,instruct,55
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L3,instruct,29
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,instruct,30
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,instruct,40
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,instruct,16
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L3,instruct,8
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L0,instruct,26
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L1,instruct,6
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L2,instruct,32
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L3,instruct,12
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,instruct,48
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,instruct,28
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,instruct,42
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L3,instruct,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,tools,24
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,tools,12
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,tools,32
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L3,tools,16
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,tools,64
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,tools,52
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,tools,24
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L3,tools,28
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L0,tools,64
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L1,tools,60
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L2,tools,70
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L3,tools,34
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,tools,96
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,tools,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,tools,92
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L3,tools,60
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,tool_call,8
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,tool_call,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,tool_call,16
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L3,tool_call,4
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,tool_call,60
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,tool_call,44
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,tool_call,8
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L3,tool_call,0
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L0,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L1,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L2,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",mini_sudoku,L3,tool_call,98
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L3,tool_call,100
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L0,fixed,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L1,fixed,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L2,fixed,0
+"run 2: grow late, noise U(0.05,0.10)",knights_knaves,L3,fixed,0
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L0,fixed,79
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L1,fixed,82
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L2,fixed,82
+"run 2: grow late, noise U(0.05,0.10)",circuit_logic,L3,fixed,85
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L0,fixed,89
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L1,fixed,60
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L2,fixed,36
+"run 2: grow late, noise U(0.05,0.10)",course_schedule,L3,fixed,48
+"grow late, duplicated blocks",knights_knaves,L0,acc,0
+"grow late, duplicated blocks",knights_knaves,L1,acc,0
+"grow late, duplicated blocks",knights_knaves,L2,acc,0
+"grow late, duplicated blocks",knights_knaves,L3,acc,0
+"grow late, duplicated blocks",circuit_logic,L0,acc,78
+"grow late, duplicated blocks",circuit_logic,L1,acc,78
+"grow late, duplicated blocks",circuit_logic,L2,acc,78
+"grow late, duplicated blocks",circuit_logic,L3,acc,64
+"grow late, duplicated blocks",mini_sudoku,L0,acc,0
+"grow late, duplicated blocks",mini_sudoku,L1,acc,1
+"grow late, duplicated blocks",mini_sudoku,L2,acc,0
+"grow late, duplicated blocks",mini_sudoku,L3,acc,0
+"grow late, duplicated blocks",course_schedule,L0,acc,87
+"grow late, duplicated blocks",course_schedule,L1,acc,59
+"grow late, duplicated blocks",course_schedule,L2,acc,44
+"grow late, duplicated blocks",course_schedule,L3,acc,41
+"grow late, duplicated blocks",knights_knaves,L0,pass@k,0
+"grow late, duplicated blocks",knights_knaves,L1,pass@k,0
+"grow late, duplicated blocks",knights_knaves,L2,pass@k,0
+"grow late, duplicated blocks",circuit_logic,L0,pass@k,92
+"grow late, duplicated blocks",circuit_logic,L1,pass@k,88
+"grow late, duplicated blocks",circuit_logic,L2,pass@k,96
+"grow late, duplicated blocks",mini_sudoku,L0,pass@k,0
+"grow late, duplicated blocks",mini_sudoku,L1,pass@k,0
+"grow late, duplicated blocks",mini_sudoku,L2,pass@k,0
+"grow late, duplicated blocks",course_schedule,L0,pass@k,100
+"grow late, duplicated blocks",course_schedule,L1,pass@k,76
+"grow late, duplicated blocks",course_schedule,L2,pass@k,36
+"grow late, duplicated blocks",knights_knaves,L0,instruct,52
+"grow late, duplicated blocks",knights_knaves,L1,instruct,24
+"grow late, duplicated blocks",knights_knaves,L2,instruct,48
+"grow late, duplicated blocks",knights_knaves,L3,instruct,20
+"grow late, duplicated blocks",circuit_logic,L0,instruct,30
+"grow late, duplicated blocks",circuit_logic,L1,instruct,26
+"grow late, duplicated blocks",circuit_logic,L2,instruct,18
+"grow late, duplicated blocks",circuit_logic,L3,instruct,10
+"grow late, duplicated blocks",mini_sudoku,L0,instruct,22
+"grow late, duplicated blocks",mini_sudoku,L1,instruct,0
+"grow late, duplicated blocks",mini_sudoku,L2,instruct,26
+"grow late, duplicated blocks",mini_sudoku,L3,instruct,6
+"grow late, duplicated blocks",course_schedule,L0,instruct,40
+"grow late, duplicated blocks",course_schedule,L1,instruct,12
+"grow late, duplicated blocks",course_schedule,L2,instruct,36
+"grow late, duplicated blocks",course_schedule,L3,instruct,0
+"grow late, duplicated blocks",knights_knaves,L0,tools,12
+"grow late, duplicated blocks",knights_knaves,L1,tools,12
+"grow late, duplicated blocks",knights_knaves,L2,tools,24
+"grow late, duplicated blocks",knights_knaves,L3,tools,20
+"grow late, duplicated blocks",circuit_logic,L0,tools,32
+"grow late, duplicated blocks",circuit_logic,L1,tools,24
+"grow late, duplicated blocks",circuit_logic,L2,tools,4
+"grow late, duplicated blocks",circuit_logic,L3,tools,0
+"grow late, duplicated blocks",mini_sudoku,L0,tools,60
+"grow late, duplicated blocks",mini_sudoku,L1,tools,60
+"grow late, duplicated blocks",mini_sudoku,L2,tools,54
+"grow late, duplicated blocks",mini_sudoku,L3,tools,24
+"grow late, duplicated blocks",course_schedule,L0,tools,100
+"grow late, duplicated blocks",course_schedule,L1,tools,96
+"grow late, duplicated blocks",course_schedule,L2,tools,80
+"grow late, duplicated blocks",course_schedule,L3,tools,36
+"grow late, duplicated blocks",knights_knaves,L0,tool_call,0
+"grow late, duplicated blocks",knights_knaves,L1,tool_call,0
+"grow late, duplicated blocks",knights_knaves,L2,tool_call,8
+"grow late, duplicated blocks",knights_knaves,L3,tool_call,0
+"grow late, duplicated blocks",circuit_logic,L0,tool_call,24
+"grow late, duplicated blocks",circuit_logic,L1,tool_call,12
+"grow late, duplicated blocks",circuit_logic,L2,tool_call,0
+"grow late, duplicated blocks",circuit_logic,L3,tool_call,0
+"grow late, duplicated blocks",mini_sudoku,L0,tool_call,96
+"grow late, duplicated blocks",mini_sudoku,L1,tool_call,98
+"grow late, duplicated blocks",mini_sudoku,L2,tool_call,94
+"grow late, duplicated blocks",mini_sudoku,L3,tool_call,72
+"grow late, duplicated blocks",course_schedule,L0,tool_call,100
+"grow late, duplicated blocks",course_schedule,L1,tool_call,100
+"grow late, duplicated blocks",course_schedule,L2,tool_call,100
+"grow late, duplicated blocks",course_schedule,L3,tool_call,100
+"grow late, duplicated blocks",knights_knaves,L0,fixed,0
+"grow late, duplicated blocks",knights_knaves,L1,fixed,0
+"grow late, duplicated blocks",knights_knaves,L2,fixed,0
+"grow late, duplicated blocks",knights_knaves,L3,fixed,0
+"grow late, duplicated blocks",circuit_logic,L0,fixed,76
+"grow late, duplicated blocks",circuit_logic,L1,fixed,78
+"grow late, duplicated blocks",circuit_logic,L2,fixed,78
+"grow late, duplicated blocks",circuit_logic,L3,fixed,64
+"grow late, duplicated blocks",mini_sudoku,L0,fixed,0
+"grow late, duplicated blocks",mini_sudoku,L1,fixed,1
+"grow late, duplicated blocks",mini_sudoku,L2,fixed,0
+"grow late, duplicated blocks",mini_sudoku,L3,fixed,0
+"grow late, duplicated blocks",course_schedule,L0,fixed,86
+"grow late, duplicated blocks",course_schedule,L1,fixed,58
+"grow late, duplicated blocks",course_schedule,L2,fixed,48
+"grow late, duplicated blocks",course_schedule,L3,fixed,43
+E1: grow early (after stage 2),knights_knaves,L0,acc,0
+E1: grow early (after stage 2),knights_knaves,L1,acc,0
+E1: grow early (after stage 2),knights_knaves,L2,acc,0
+E1: grow early (after stage 2),knights_knaves,L3,acc,0
+E1: grow early (after stage 2),circuit_logic,L0,acc,82
+E1: grow early (after stage 2),circuit_logic,L1,acc,79
+E1: grow early (after stage 2),circuit_logic,L2,acc,82
+E1: grow early (after stage 2),circuit_logic,L3,acc,84
+E1: grow early (after stage 2),mini_sudoku,L0,acc,0
+E1: grow early (after stage 2),mini_sudoku,L1,acc,0
+E1: grow early (after stage 2),mini_sudoku,L2,acc,0
+E1: grow early (after stage 2),mini_sudoku,L3,acc,0
+E1: grow early (after stage 2),course_schedule,L0,acc,85
+E1: grow early (after stage 2),course_schedule,L1,acc,62
+E1: grow early (after stage 2),course_schedule,L2,acc,51
+E1: grow early (after stage 2),course_schedule,L3,acc,46
+E1: grow early (after stage 2),knights_knaves,L0,pass@k,0
+E1: grow early (after stage 2),knights_knaves,L1,pass@k,0
+E1: grow early (after stage 2),knights_knaves,L2,pass@k,0
+E1: grow early (after stage 2),circuit_logic,L0,pass@k,88
+E1: grow early (after stage 2),circuit_logic,L1,pass@k,84
+E1: grow early (after stage 2),circuit_logic,L2,pass@k,96
+E1: grow early (after stage 2),mini_sudoku,L0,pass@k,0
+E1: grow early (after stage 2),mini_sudoku,L1,pass@k,0
+E1: grow early (after stage 2),mini_sudoku,L2,pass@k,0
+E1: grow early (after stage 2),course_schedule,L0,pass@k,100
+E1: grow early (after stage 2),course_schedule,L1,pass@k,84
+E1: grow early (after stage 2),course_schedule,L2,pass@k,36
+E1: grow early (after stage 2),knights_knaves,L0,instruct,63
+E1: grow early (after stage 2),knights_knaves,L1,instruct,67
+E1: grow early (after stage 2),knights_knaves,L2,instruct,64
+E1: grow early (after stage 2),knights_knaves,L3,instruct,33
+E1: grow early (after stage 2),circuit_logic,L0,instruct,52
+E1: grow early (after stage 2),circuit_logic,L1,instruct,50
+E1: grow early (after stage 2),circuit_logic,L2,instruct,40
+E1: grow early (after stage 2),circuit_logic,L3,instruct,28
+E1: grow early (after stage 2),mini_sudoku,L0,instruct,22
+E1: grow early (after stage 2),mini_sudoku,L1,instruct,12
+E1: grow early (after stage 2),mini_sudoku,L2,instruct,42
+E1: grow early (after stage 2),mini_sudoku,L3,instruct,12
+E1: grow early (after stage 2),course_schedule,L0,instruct,44
+E1: grow early (after stage 2),course_schedule,L1,instruct,14
+E1: grow early (after stage 2),course_schedule,L2,instruct,46
+E1: grow early (after stage 2),course_schedule,L3,instruct,8
+E1: grow early (after stage 2),knights_knaves,L0,tools,4
+E1: grow early (after stage 2),knights_knaves,L1,tools,12
+E1: grow early (after stage 2),knights_knaves,L2,tools,32
+E1: grow early (after stage 2),knights_knaves,L3,tools,32
+E1: grow early (after stage 2),circuit_logic,L0,tools,40
+E1: grow early (after stage 2),circuit_logic,L1,tools,16
+E1: grow early (after stage 2),circuit_logic,L2,tools,16
+E1: grow early (after stage 2),circuit_logic,L3,tools,32
+E1: grow early (after stage 2),mini_sudoku,L0,tools,58
+E1: grow early (after stage 2),mini_sudoku,L1,tools,64
+E1: grow early (after stage 2),mini_sudoku,L2,tools,70
+E1: grow early (after stage 2),mini_sudoku,L3,tools,58
+E1: grow early (after stage 2),course_schedule,L0,tools,100
+E1: grow early (after stage 2),course_schedule,L1,tools,100
+E1: grow early (after stage 2),course_schedule,L2,tools,92
+E1: grow early (after stage 2),course_schedule,L3,tools,64
+E1: grow early (after stage 2),knights_knaves,L0,tool_call,0
+E1: grow early (after stage 2),knights_knaves,L1,tool_call,4
+E1: grow early (after stage 2),knights_knaves,L2,tool_call,8
+E1: grow early (after stage 2),knights_knaves,L3,tool_call,4
+E1: grow early (after stage 2),circuit_logic,L0,tool_call,24
+E1: grow early (after stage 2),circuit_logic,L1,tool_call,0
+E1: grow early (after stage 2),circuit_logic,L2,tool_call,0
+E1: grow early (after stage 2),circuit_logic,L3,tool_call,0
+E1: grow early (after stage 2),mini_sudoku,L0,tool_call,100
+E1: grow early (after stage 2),mini_sudoku,L1,tool_call,100
+E1: grow early (after stage 2),mini_sudoku,L2,tool_call,100
+E1: grow early (after stage 2),mini_sudoku,L3,tool_call,100
+E1: grow early (after stage 2),course_schedule,L0,tool_call,100
+E1: grow early (after stage 2),course_schedule,L1,tool_call,100
+E1: grow early (after stage 2),course_schedule,L2,tool_call,100
+E1: grow early (after stage 2),course_schedule,L3,tool_call,100
+E1: grow early (after stage 2),knights_knaves,L0,fixed,0
+E1: grow early (after stage 2),knights_knaves,L1,fixed,0
+E1: grow early (after stage 2),knights_knaves,L2,fixed,0
+E1: grow early (after stage 2),knights_knaves,L3,fixed,0
+E1: grow early (after stage 2),circuit_logic,L0,fixed,84
+E1: grow early (after stage 2),circuit_logic,L1,fixed,85
+E1: grow early (after stage 2),circuit_logic,L2,fixed,83
+E1: grow early (after stage 2),circuit_logic,L3,fixed,84
+E1: grow early (after stage 2),mini_sudoku,L3,fixed,0
+E1: grow early (after stage 2),course_schedule,L0,fixed,83
+E1: grow early (after stage 2),course_schedule,L1,fixed,62
+E1: grow early (after stage 2),course_schedule,L2,fixed,51
+E1: grow early (after stage 2),course_schedule,L3,fixed,46
+"E3: grow late, train new blocks only",knights_knaves,L0,acc,0
+"E3: grow late, train new blocks only",knights_knaves,L1,acc,0
+"E3: grow late, train new blocks only",knights_knaves,L2,acc,0
+"E3: grow late, train new blocks only",knights_knaves,L3,acc,0
+"E3: grow late, train new blocks only",circuit_logic,L0,acc,72
+"E3: grow late, train new blocks only",circuit_logic,L1,acc,81
+"E3: grow late, train new blocks only",circuit_logic,L2,acc,78
+"E3: grow late, train new blocks only",circuit_logic,L3,acc,71
+"E3: grow late, train new blocks only",mini_sudoku,L0,acc,0
+"E3: grow late, train new blocks only",mini_sudoku,L1,acc,0
+"E3: grow late, train new blocks only",mini_sudoku,L2,acc,0
+"E3: grow late, train new blocks only",mini_sudoku,L3,acc,0
+"E3: grow late, train new blocks only",course_schedule,L0,acc,72
+"E3: grow late, train new blocks only",course_schedule,L1,acc,46
+"E3: grow late, train new blocks only",course_schedule,L2,acc,45
+"E3: grow late, train new blocks only",course_schedule,L3,acc,50
+"E3: grow late, train new blocks only",knights_knaves,L0,pass@k,0
+"E3: grow late, train new blocks only",knights_knaves,L1,pass@k,0
+"E3: grow late, train new blocks only",knights_knaves,L2,pass@k,0
+"E3: grow late, train new blocks only",circuit_logic,L0,pass@k,100
+"E3: grow late, train new blocks only",circuit_logic,L1,pass@k,100
+"E3: grow late, train new blocks only",circuit_logic,L2,pass@k,100
+"E3: grow late, train new blocks only",mini_sudoku,L0,pass@k,4
+"E3: grow late, train new blocks only",mini_sudoku,L1,pass@k,0
+"E3: grow late, train new blocks only",mini_sudoku,L2,pass@k,0
+"E3: grow late, train new blocks only",course_schedule,L0,pass@k,96
+"E3: grow late, train new blocks only",course_schedule,L1,pass@k,52
+"E3: grow late, train new blocks only",course_schedule,L2,pass@k,64
+"E3: grow late, train new blocks only",knights_knaves,L0,instruct,67
+"E3: grow late, train new blocks only",knights_knaves,L1,instruct,35
+"E3: grow late, train new blocks only",knights_knaves,L2,instruct,67
+"E3: grow late, train new blocks only",knights_knaves,L3,instruct,32
+"E3: grow late, train new blocks only",circuit_logic,L0,instruct,64
+"E3: grow late, train new blocks only",circuit_logic,L1,instruct,56
+"E3: grow late, train new blocks only",circuit_logic,L2,instruct,32
+"E3: grow late, train new blocks only",circuit_logic,L3,instruct,14
+"E3: grow late, train new blocks only",mini_sudoku,L0,instruct,28
+"E3: grow late, train new blocks only",mini_sudoku,L1,instruct,4
+"E3: grow late, train new blocks only",mini_sudoku,L2,instruct,38
+"E3: grow late, train new blocks only",mini_sudoku,L3,instruct,12
+"E3: grow late, train new blocks only",course_schedule,L0,instruct,54
+"E3: grow late, train new blocks only",course_schedule,L1,instruct,20
+"E3: grow late, train new blocks only",course_schedule,L2,instruct,44
+"E3: grow late, train new blocks only",course_schedule,L3,instruct,6
+"E3: grow late, train new blocks only",knights_knaves,L0,tools,44
+"E3: grow late, train new blocks only",knights_knaves,L1,tools,16
+"E3: grow late, train new blocks only",knights_knaves,L2,tools,20
+"E3: grow late, train new blocks only",knights_knaves,L3,tools,16
+"E3: grow late, train new blocks only",circuit_logic,L0,tools,96
+"E3: grow late, train new blocks only",circuit_logic,L1,tools,84
+"E3: grow late, train new blocks only",circuit_logic,L2,tools,56
+"E3: grow late, train new blocks only",circuit_logic,L3,tools,44
+"E3: grow late, train new blocks only",mini_sudoku,L0,tools,62
+"E3: grow late, train new blocks only",mini_sudoku,L1,tools,64
+"E3: grow late, train new blocks only",mini_sudoku,L2,tools,66
+"E3: grow late, train new blocks only",mini_sudoku,L3,tools,32
+"E3: grow late, train new blocks only",course_schedule,L0,tools,100
+"E3: grow late, train new blocks only",course_schedule,L1,tools,100
+"E3: grow late, train new blocks only",course_schedule,L2,tools,96
+"E3: grow late, train new blocks only",course_schedule,L3,tools,60
+"E3: grow late, train new blocks only",knights_knaves,L0,tool_call,4
+"E3: grow late, train new blocks only",knights_knaves,L1,tool_call,0
+"E3: grow late, train new blocks only",knights_knaves,L2,tool_call,12
+"E3: grow late, train new blocks only",knights_knaves,L3,tool_call,4
+"E3: grow late, train new blocks only",circuit_logic,L0,tool_call,88
+"E3: grow late, train new blocks only",circuit_logic,L1,tool_call,80
+"E3: grow late, train new blocks only",circuit_logic,L2,tool_call,32
+"E3: grow late, train new blocks only",circuit_logic,L3,tool_call,16
+"E3: grow late, train new blocks only",mini_sudoku,L0,tool_call,100
+"E3: grow late, train new blocks only",mini_sudoku,L1,tool_call,100
+"E3: grow late, train new blocks only",mini_sudoku,L2,tool_call,100
+"E3: grow late, train new blocks only",mini_sudoku,L3,tool_call,96
+"E3: grow late, train new blocks only",course_schedule,L0,tool_call,100
+"E3: grow late, train new blocks only",course_schedule,L1,tool_call,100
+"E3: grow late, train new blocks only",course_schedule,L2,tool_call,100
+"E3: grow late, train new blocks only",course_schedule,L3,tool_call,100
+"E3: grow late, train new blocks only",knights_knaves,L0,fixed,0
+"E3: grow late, train new blocks only",knights_knaves,L1,fixed,0
+"E3: grow late, train new blocks only",knights_knaves,L2,fixed,0
+"E3: grow late, train new blocks only",knights_knaves,L3,fixed,0
+"E3: grow late, train new blocks only",circuit_logic,L0,fixed,75
+"E3: grow late, train new blocks only",circuit_logic,L1,fixed,82
+"E3: grow late, train new blocks only",circuit_logic,L2,fixed,77
+"E3: grow late, train new blocks only",circuit_logic,L3,fixed,72
+"E3: grow late, train new blocks only",mini_sudoku,L0,fixed,0
+"E3: grow late, train new blocks only",mini_sudoku,L1,fixed,0
+"E3: grow late, train new blocks only",mini_sudoku,L2,fixed,0
+"E3: grow late, train new blocks only",mini_sudoku,L3,fixed,0
+"E3: grow late, train new blocks only",course_schedule,L0,fixed,66
+"E3: grow late, train new blocks only",course_schedule,L1,fixed,46
+"E3: grow late, train new blocks only",course_schedule,L2,fixed,44
+"E3: grow late, train new blocks only",course_schedule,L3,fixed,49
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,acc,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,acc,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,acc,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L3,acc,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,acc,69
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,acc,68
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,acc,37
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L3,acc,27
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L0,acc,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L1,acc,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L2,acc,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L3,acc,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,acc,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L1,acc,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,acc,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L3,acc,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,pass@k,76
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,pass@k,96
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,pass@k,84
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L0,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L1,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L2,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L1,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,pass@k,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,instruct,33
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,instruct,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,instruct,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L3,instruct,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,instruct,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,instruct,2
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,instruct,2
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L3,instruct,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L0,instruct,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L1,instruct,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L2,instruct,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L3,instruct,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,instruct,4
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L1,instruct,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,instruct,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L3,instruct,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,tools,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,tools,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,tools,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L3,tools,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,tools,20
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,tools,8
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,tools,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L3,tools,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L0,tools,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L1,tools,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L2,tools,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L3,tools,2
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,tools,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L1,tools,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,tools,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L3,tools,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L3,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,tool_call,4
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L3,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L0,tool_call,40
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L1,tool_call,38
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L2,tool_call,34
+E2: shrink-perturb 0.8 / 0.1,mini_sudoku,L3,tool_call,44
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L1,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L3,tool_call,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L0,fixed,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L1,fixed,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L2,fixed,0
+E2: shrink-perturb 0.8 / 0.1,knights_knaves,L3,fixed,0
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L0,fixed,70
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L1,fixed,78
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L2,fixed,79
+E2: shrink-perturb 0.8 / 0.1,circuit_logic,L3,fixed,100
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L0,fixed,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L2,fixed,0
+E2: shrink-perturb 0.8 / 0.1,course_schedule,L3,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L3,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,acc,73
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,acc,81
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,acc,80
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L3,acc,85
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L3,acc,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,acc,72
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,acc,17
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,acc,6
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L3,acc,1
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,pass@k,80
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,pass@k,84
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,pass@k,92
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,pass@k,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,pass@k,92
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,pass@k,52
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,pass@k,52
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,instruct,49
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,instruct,36
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,instruct,19
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L3,instruct,27
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,instruct,10
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,instruct,16
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,instruct,16
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L3,instruct,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,instruct,30
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,instruct,6
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,instruct,34
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L3,instruct,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,instruct,52
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,instruct,10
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,instruct,20
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L3,instruct,2
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,tools,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,tools,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,tools,16
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L3,tools,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,tools,28
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,tools,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,tools,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L3,tools,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,tools,58
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,tools,40
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,tools,14
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L3,tools,14
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,tools,80
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,tools,72
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,tools,56
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L3,tools,56
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,tool_call,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,tool_call,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,tool_call,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L3,tool_call,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,tool_call,32
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,tool_call,12
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,tool_call,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L3,tool_call,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,tool_call,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,tool_call,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,tool_call,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L3,tool_call,94
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,tool_call,84
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,tool_call,96
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,tool_call,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L3,tool_call,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L0,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L1,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L2,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,knights_knaves,L3,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L0,fixed,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L1,fixed,100
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L2,fixed,97
+E2b: grow late + shrink-perturb old 0.9 / 0.01,circuit_logic,L3,fixed,81
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L0,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L1,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L2,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,mini_sudoku,L3,fixed,0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L0,fixed,67
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L1,fixed,14
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L2,fixed,5
+E2b: grow late + shrink-perturb old 0.9 / 0.01,course_schedule,L3,fixed,0
+E4: widen main MLP 256->512,knights_knaves,L0,acc,0
+E4: widen main MLP 256->512,knights_knaves,L1,acc,0
+E4: widen main MLP 256->512,knights_knaves,L2,acc,0
+E4: widen main MLP 256->512,knights_knaves,L3,acc,0
+E4: widen main MLP 256->512,circuit_logic,L0,acc,77
+E4: widen main MLP 256->512,circuit_logic,L1,acc,81
+E4: widen main MLP 256->512,circuit_logic,L2,acc,75
+E4: widen main MLP 256->512,circuit_logic,L3,acc,87
+E4: widen main MLP 256->512,mini_sudoku,L0,acc,0
+E4: widen main MLP 256->512,mini_sudoku,L1,acc,0
+E4: widen main MLP 256->512,mini_sudoku,L2,acc,0
+E4: widen main MLP 256->512,mini_sudoku,L3,acc,0
+E4: widen main MLP 256->512,course_schedule,L0,acc,85
+E4: widen main MLP 256->512,course_schedule,L1,acc,51
+E4: widen main MLP 256->512,course_schedule,L2,acc,20
+E4: widen main MLP 256->512,course_schedule,L3,acc,11
+E4: widen main MLP 256->512,knights_knaves,L0,pass@k,0
+E4: widen main MLP 256->512,knights_knaves,L1,pass@k,0
+E4: widen main MLP 256->512,knights_knaves,L2,pass@k,0
+E4: widen main MLP 256->512,circuit_logic,L0,pass@k,88
+E4: widen main MLP 256->512,circuit_logic,L1,pass@k,88
+E4: widen main MLP 256->512,circuit_logic,L2,pass@k,92
+E4: widen main MLP 256->512,mini_sudoku,L0,pass@k,0
+E4: widen main MLP 256->512,mini_sudoku,L1,pass@k,0
+E4: widen main MLP 256->512,mini_sudoku,L2,pass@k,0
+E4: widen main MLP 256->512,course_schedule,L0,pass@k,100
+E4: widen main MLP 256->512,course_schedule,L1,pass@k,80
+E4: widen main MLP 256->512,course_schedule,L2,pass@k,84
+E4: widen main MLP 256->512,knights_knaves,L0,instruct,64
+E4: widen main MLP 256->512,knights_knaves,L1,instruct,52
+E4: widen main MLP 256->512,knights_knaves,L2,instruct,59
+E4: widen main MLP 256->512,knights_knaves,L3,instruct,33
+E4: widen main MLP 256->512,circuit_logic,L0,instruct,50
+E4: widen main MLP 256->512,circuit_logic,L1,instruct,56
+E4: widen main MLP 256->512,circuit_logic,L2,instruct,32
+E4: widen main MLP 256->512,circuit_logic,L3,instruct,6
+E4: widen main MLP 256->512,mini_sudoku,L0,instruct,24
+E4: widen main MLP 256->512,mini_sudoku,L1,instruct,4
+E4: widen main MLP 256->512,mini_sudoku,L2,instruct,32
+E4: widen main MLP 256->512,mini_sudoku,L3,instruct,12
+E4: widen main MLP 256->512,course_schedule,L0,instruct,32
+E4: widen main MLP 256->512,course_schedule,L1,instruct,26
+E4: widen main MLP 256->512,course_schedule,L2,instruct,42
+E4: widen main MLP 256->512,course_schedule,L3,instruct,2
+E4: widen main MLP 256->512,knights_knaves,L0,tools,24
+E4: widen main MLP 256->512,knights_knaves,L1,tools,28
+E4: widen main MLP 256->512,knights_knaves,L2,tools,40
+E4: widen main MLP 256->512,knights_knaves,L3,tools,24
+E4: widen main MLP 256->512,circuit_logic,L0,tools,72
+E4: widen main MLP 256->512,circuit_logic,L1,tools,72
+E4: widen main MLP 256->512,circuit_logic,L2,tools,28
+E4: widen main MLP 256->512,circuit_logic,L3,tools,44
+E4: widen main MLP 256->512,mini_sudoku,L0,tools,62
+E4: widen main MLP 256->512,mini_sudoku,L1,tools,66
+E4: widen main MLP 256->512,mini_sudoku,L2,tools,68
+E4: widen main MLP 256->512,mini_sudoku,L3,tools,38
+E4: widen main MLP 256->512,course_schedule,L0,tools,100
+E4: widen main MLP 256->512,course_schedule,L1,tools,100
+E4: widen main MLP 256->512,course_schedule,L2,tools,96
+E4: widen main MLP 256->512,course_schedule,L3,tools,56
+E4: widen main MLP 256->512,knights_knaves,L0,tool_call,4
+E4: widen main MLP 256->512,knights_knaves,L1,tool_call,0
+E4: widen main MLP 256->512,knights_knaves,L2,tool_call,16
+E4: widen main MLP 256->512,knights_knaves,L3,tool_call,4
+E4: widen main MLP 256->512,circuit_logic,L0,tool_call,76
+E4: widen main MLP 256->512,circuit_logic,L1,tool_call,68
+E4: widen main MLP 256->512,circuit_logic,L2,tool_call,20
+E4: widen main MLP 256->512,circuit_logic,L3,tool_call,16
+E4: widen main MLP 256->512,mini_sudoku,L0,tool_call,100
+E4: widen main MLP 256->512,mini_sudoku,L1,tool_call,100
+E4: widen main MLP 256->512,mini_sudoku,L2,tool_call,100
+E4: widen main MLP 256->512,mini_sudoku,L3,tool_call,98
+E4: widen main MLP 256->512,course_schedule,L0,tool_call,100
+E4: widen main MLP 256->512,course_schedule,L1,tool_call,100
+E4: widen main MLP 256->512,course_schedule,L2,tool_call,100
+E4: widen main MLP 256->512,course_schedule,L3,tool_call,100
+E4: widen main MLP 256->512,knights_knaves,L0,fixed,0
+E4: widen main MLP 256->512,knights_knaves,L1,fixed,0
+E4: widen main MLP 256->512,knights_knaves,L2,fixed,0
+E4: widen main MLP 256->512,knights_knaves,L3,fixed,0
+E4: widen main MLP 256->512,circuit_logic,L0,fixed,77
+E4: widen main MLP 256->512,circuit_logic,L1,fixed,80
+E4: widen main MLP 256->512,circuit_logic,L2,fixed,75
+E4: widen main MLP 256->512,circuit_logic,L3,fixed,87
+E4: widen main MLP 256->512,mini_sudoku,L3,fixed,0
+E4: widen main MLP 256->512,course_schedule,L0,fixed,82
+E4: widen main MLP 256->512,course_schedule,L1,fixed,51
+E4: widen main MLP 256->512,course_schedule,L2,fixed,19
+E4: widen main MLP 256->512,course_schedule,L3,fixed,10
+"2x base, grow late",knights_knaves,L0,acc,0
+"2x base, grow late",knights_knaves,L1,acc,0
+"2x base, grow late",knights_knaves,L2,acc,0
+"2x base, grow late",knights_knaves,L3,acc,0
+"2x base, grow late",circuit_logic,L0,acc,85
+"2x base, grow late",circuit_logic,L1,acc,76
+"2x base, grow late",circuit_logic,L2,acc,86
+"2x base, grow late",circuit_logic,L3,acc,83
+"2x base, grow late",mini_sudoku,L0,acc,0
+"2x base, grow late",mini_sudoku,L1,acc,0
+"2x base, grow late",mini_sudoku,L2,acc,0
+"2x base, grow late",mini_sudoku,L3,acc,0
+"2x base, grow late",course_schedule,L0,acc,74
+"2x base, grow late",course_schedule,L1,acc,54
+"2x base, grow late",course_schedule,L2,acc,51
+"2x base, grow late",course_schedule,L3,acc,46
+"2x base, grow late",knights_knaves,L0,pass@k,0
+"2x base, grow late",knights_knaves,L1,pass@k,0
+"2x base, grow late",knights_knaves,L2,pass@k,0
+"2x base, grow late",circuit_logic,L0,pass@k,88
+"2x base, grow late",circuit_logic,L1,pass@k,96
+"2x base, grow late",circuit_logic,L2,pass@k,96
+"2x base, grow late",mini_sudoku,L0,pass@k,0
+"2x base, grow late",mini_sudoku,L1,pass@k,0
+"2x base, grow late",mini_sudoku,L2,pass@k,0
+"2x base, grow late",course_schedule,L0,pass@k,84
+"2x base, grow late",course_schedule,L1,pass@k,72
+"2x base, grow late",course_schedule,L2,pass@k,36
+"2x base, grow late",knights_knaves,L0,instruct,61
+"2x base, grow late",knights_knaves,L1,instruct,49
+"2x base, grow late",knights_knaves,L2,instruct,63
+"2x base, grow late",knights_knaves,L3,instruct,29
+"2x base, grow late",circuit_logic,L0,instruct,76
+"2x base, grow late",circuit_logic,L1,instruct,66
+"2x base, grow late",circuit_logic,L2,instruct,38
+"2x base, grow late",circuit_logic,L3,instruct,16
+"2x base, grow late",mini_sudoku,L0,instruct,30
+"2x base, grow late",mini_sudoku,L1,instruct,10
+"2x base, grow late",mini_sudoku,L2,instruct,36
+"2x base, grow late",mini_sudoku,L3,instruct,8
+"2x base, grow late",course_schedule,L0,instruct,46
+"2x base, grow late",course_schedule,L1,instruct,2
+"2x base, grow late",course_schedule,L2,instruct,30
+"2x base, grow late",course_schedule,L3,instruct,0
+"2x base, grow late",knights_knaves,L0,tools,4
+"2x base, grow late",knights_knaves,L1,tools,0
+"2x base, grow late",knights_knaves,L2,tools,8
+"2x base, grow late",knights_knaves,L3,tools,16
+"2x base, grow late",circuit_logic,L0,tools,92
+"2x base, grow late",circuit_logic,L1,tools,96
+"2x base, grow late",circuit_logic,L2,tools,64
+"2x base, grow late",circuit_logic,L3,tools,36
+"2x base, grow late",mini_sudoku,L0,tools,62
+"2x base, grow late",mini_sudoku,L1,tools,60
+"2x base, grow late",mini_sudoku,L2,tools,64
+"2x base, grow late",mini_sudoku,L3,tools,20
+"2x base, grow late",course_schedule,L0,tools,100
+"2x base, grow late",course_schedule,L1,tools,100
+"2x base, grow late",course_schedule,L2,tools,92
+"2x base, grow late",course_schedule,L3,tools,56
+"2x base, grow late",knights_knaves,L0,tool_call,4
+"2x base, grow late",knights_knaves,L1,tool_call,0
+"2x base, grow late",knights_knaves,L2,tool_call,8
+"2x base, grow late",knights_knaves,L3,tool_call,12
+"2x base, grow late",circuit_logic,L0,tool_call,96
+"2x base, grow late",circuit_logic,L1,tool_call,96
+"2x base, grow late",circuit_logic,L2,tool_call,48
+"2x base, grow late",circuit_logic,L3,tool_call,24
+"2x base, grow late",mini_sudoku,L0,tool_call,100
+"2x base, grow late",mini_sudoku,L1,tool_call,100
+"2x base, grow late",mini_sudoku,L2,tool_call,100
+"2x base, grow late",mini_sudoku,L3,tool_call,100
+"2x base, grow late",course_schedule,L0,tool_call,100
+"2x base, grow late",course_schedule,L1,tool_call,100
+"2x base, grow late",course_schedule,L2,tool_call,100
+"2x base, grow late",course_schedule,L3,tool_call,100
+"2x base, grow late",knights_knaves,L0,fixed,0
+"2x base, grow late",knights_knaves,L1,fixed,0
+"2x base, grow late",knights_knaves,L2,fixed,0
+"2x base, grow late",knights_knaves,L3,fixed,0
+"2x base, grow late",circuit_logic,L0,fixed,88
+"2x base, grow late",circuit_logic,L1,fixed,76
+"2x base, grow late",circuit_logic,L2,fixed,86
+"2x base, grow late",circuit_logic,L3,fixed,83
+"2x base, grow late",mini_sudoku,L0,fixed,0
+"2x base, grow late",mini_sudoku,L1,fixed,0
+"2x base, grow late",mini_sudoku,L2,fixed,0
+"2x base, grow late",mini_sudoku,L3,fixed,0
+"2x base, grow late",course_schedule,L0,fixed,71
+"2x base, grow late",course_schedule,L1,fixed,54
+"2x base, grow late",course_schedule,L2,fixed,51
+"2x base, grow late",course_schedule,L3,fixed,46
+"2x base, grow early",knights_knaves,L0,acc,0
+"2x base, grow early",knights_knaves,L1,acc,0
+"2x base, grow early",knights_knaves,L2,acc,0
+"2x base, grow early",knights_knaves,L3,acc,0
+"2x base, grow early",circuit_logic,L0,acc,88
+"2x base, grow early",circuit_logic,L1,acc,82
+"2x base, grow early",circuit_logic,L2,acc,86
+"2x base, grow early",circuit_logic,L3,acc,59
+"2x base, grow early",mini_sudoku,L0,acc,0
+"2x base, grow early",mini_sudoku,L1,acc,0
+"2x base, grow early",mini_sudoku,L2,acc,1
+"2x base, grow early",mini_sudoku,L3,acc,2
+"2x base, grow early",course_schedule,L0,acc,81
+"2x base, grow early",course_schedule,L1,acc,56
+"2x base, grow early",course_schedule,L2,acc,46
+"2x base, grow early",course_schedule,L3,acc,39
+"2x base, grow early",knights_knaves,L0,pass@k,0
+"2x base, grow early",knights_knaves,L1,pass@k,0
+"2x base, grow early",knights_knaves,L2,pass@k,0
+"2x base, grow early",circuit_logic,L0,pass@k,96
+"2x base, grow early",circuit_logic,L1,pass@k,96
+"2x base, grow early",circuit_logic,L2,pass@k,92
+"2x base, grow early",mini_sudoku,L0,pass@k,4
+"2x base, grow early",mini_sudoku,L1,pass@k,0
+"2x base, grow early",mini_sudoku,L2,pass@k,0
+"2x base, grow early",course_schedule,L0,pass@k,88
+"2x base, grow early",course_schedule,L1,pass@k,68
+"2x base, grow early",course_schedule,L2,pass@k,40
+"2x base, grow early",knights_knaves,L0,instruct,67
+"2x base, grow early",knights_knaves,L1,instruct,64
+"2x base, grow early",knights_knaves,L2,instruct,65
+"2x base, grow early",knights_knaves,L3,instruct,32
+"2x base, grow early",circuit_logic,L0,instruct,72
+"2x base, grow early",circuit_logic,L1,instruct,54
+"2x base, grow early",circuit_logic,L2,instruct,38
+"2x base, grow early",circuit_logic,L3,instruct,18
+"2x base, grow early",mini_sudoku,L0,instruct,26
+"2x base, grow early",mini_sudoku,L1,instruct,8
+"2x base, grow early",mini_sudoku,L2,instruct,42
+"2x base, grow early",mini_sudoku,L3,instruct,12
+"2x base, grow early",course_schedule,L0,instruct,58
+"2x base, grow early",course_schedule,L1,instruct,12
+"2x base, grow early",course_schedule,L2,instruct,26
+"2x base, grow early",course_schedule,L3,instruct,4
+"2x base, grow early",knights_knaves,L0,tools,44
+"2x base, grow early",knights_knaves,L1,tools,24
+"2x base, grow early",knights_knaves,L2,tools,44
+"2x base, grow early",knights_knaves,L3,tools,24
+"2x base, grow early",circuit_logic,L0,tools,84
+"2x base, grow early",circuit_logic,L1,tools,92
+"2x base, grow early",circuit_logic,L2,tools,52
+"2x base, grow early",circuit_logic,L3,tools,52
+"2x base, grow early",mini_sudoku,L0,tools,54
+"2x base, grow early",mini_sudoku,L1,tools,56
+"2x base, grow early",mini_sudoku,L2,tools,62
+"2x base, grow early",mini_sudoku,L3,tools,52
+"2x base, grow early",course_schedule,L0,tools,100
+"2x base, grow early",course_schedule,L1,tools,100
+"2x base, grow early",course_schedule,L2,tools,100
+"2x base, grow early",course_schedule,L3,tools,72
+"2x base, grow early",knights_knaves,L0,tool_call,0
+"2x base, grow early",knights_knaves,L1,tool_call,0
+"2x base, grow early",knights_knaves,L2,tool_call,8
+"2x base, grow early",knights_knaves,L3,tool_call,4
+"2x base, grow early",circuit_logic,L0,tool_call,76
+"2x base, grow early",circuit_logic,L1,tool_call,88
+"2x base, grow early",circuit_logic,L2,tool_call,20
+"2x base, grow early",circuit_logic,L3,tool_call,4
+"2x base, grow early",mini_sudoku,L0,tool_call,100
+"2x base, grow early",mini_sudoku,L1,tool_call,100
+"2x base, grow early",mini_sudoku,L2,tool_call,100
+"2x base, grow early",mini_sudoku,L3,tool_call,100
+"2x base, grow early",course_schedule,L0,tool_call,100
+"2x base, grow early",course_schedule,L1,tool_call,100
+"2x base, grow early",course_schedule,L2,tool_call,100
+"2x base, grow early",course_schedule,L3,tool_call,100
+"2x base, grow early",knights_knaves,L0,fixed,0
+"2x base, grow early",knights_knaves,L1,fixed,0
+"2x base, grow early",knights_knaves,L2,fixed,0
+"2x base, grow early",knights_knaves,L3,fixed,0
+"2x base, grow early",circuit_logic,L0,fixed,91
+"2x base, grow early",circuit_logic,L1,fixed,85
+"2x base, grow early",circuit_logic,L2,fixed,87
+"2x base, grow early",circuit_logic,L3,fixed,59
+"2x base, grow early",mini_sudoku,L2,fixed,0
+"2x base, grow early",mini_sudoku,L3,fixed,0
+"2x base, grow early",course_schedule,L0,fixed,79
+"2x base, grow early",course_schedule,L1,fixed,56
+"2x base, grow early",course_schedule,L2,fixed,46
+"2x base, grow early",course_schedule,L3,fixed,39
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,acc,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,acc,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,acc,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L3,acc,0
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,acc,94
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,acc,52
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,acc,76
+"2x base, grow late, GRPO --overlap",circuit_logic,L3,acc,64
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,acc,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,acc,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,acc,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L3,acc,0
+"2x base, grow late, GRPO --overlap",course_schedule,L0,acc,61
+"2x base, grow late, GRPO --overlap",course_schedule,L1,acc,55
+"2x base, grow late, GRPO --overlap",course_schedule,L2,acc,51
+"2x base, grow late, GRPO --overlap",course_schedule,L3,acc,46
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,pass@k,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,pass@k,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,pass@k,0
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,pass@k,96
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,pass@k,88
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,pass@k,96
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,pass@k,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,pass@k,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,pass@k,0
+"2x base, grow late, GRPO --overlap",course_schedule,L0,pass@k,84
+"2x base, grow late, GRPO --overlap",course_schedule,L1,pass@k,72
+"2x base, grow late, GRPO --overlap",course_schedule,L2,pass@k,40
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,instruct,63
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,instruct,59
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,instruct,67
+"2x base, grow late, GRPO --overlap",knights_knaves,L3,instruct,33
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,instruct,66
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,instruct,46
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,instruct,36
+"2x base, grow late, GRPO --overlap",circuit_logic,L3,instruct,18
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,instruct,20
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,instruct,8
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,instruct,42
+"2x base, grow late, GRPO --overlap",mini_sudoku,L3,instruct,10
+"2x base, grow late, GRPO --overlap",course_schedule,L0,instruct,50
+"2x base, grow late, GRPO --overlap",course_schedule,L1,instruct,0
+"2x base, grow late, GRPO --overlap",course_schedule,L2,instruct,26
+"2x base, grow late, GRPO --overlap",course_schedule,L3,instruct,6
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,tools,8
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,tools,8
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,tools,8
+"2x base, grow late, GRPO --overlap",knights_knaves,L3,tools,16
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,tools,60
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,tools,80
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,tools,68
+"2x base, grow late, GRPO --overlap",circuit_logic,L3,tools,40
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,tools,60
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,tools,62
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,tools,64
+"2x base, grow late, GRPO --overlap",mini_sudoku,L3,tools,22
+"2x base, grow late, GRPO --overlap",course_schedule,L0,tools,100
+"2x base, grow late, GRPO --overlap",course_schedule,L1,tools,100
+"2x base, grow late, GRPO --overlap",course_schedule,L2,tools,88
+"2x base, grow late, GRPO --overlap",course_schedule,L3,tools,60
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,tool_call,4
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,tool_call,8
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,tool_call,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L3,tool_call,8
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,tool_call,92
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,tool_call,96
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,tool_call,32
+"2x base, grow late, GRPO --overlap",circuit_logic,L3,tool_call,12
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,tool_call,100
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,tool_call,100
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,tool_call,100
+"2x base, grow late, GRPO --overlap",mini_sudoku,L3,tool_call,100
+"2x base, grow late, GRPO --overlap",course_schedule,L0,tool_call,100
+"2x base, grow late, GRPO --overlap",course_schedule,L1,tool_call,100
+"2x base, grow late, GRPO --overlap",course_schedule,L2,tool_call,100
+"2x base, grow late, GRPO --overlap",course_schedule,L3,tool_call,100
+"2x base, grow late, GRPO --overlap",knights_knaves,L0,fixed,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L1,fixed,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L2,fixed,0
+"2x base, grow late, GRPO --overlap",knights_knaves,L3,fixed,0
+"2x base, grow late, GRPO --overlap",circuit_logic,L0,fixed,99
+"2x base, grow late, GRPO --overlap",circuit_logic,L1,fixed,52
+"2x base, grow late, GRPO --overlap",circuit_logic,L2,fixed,77
+"2x base, grow late, GRPO --overlap",circuit_logic,L3,fixed,64
+"2x base, grow late, GRPO --overlap",mini_sudoku,L0,fixed,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L1,fixed,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L2,fixed,0
+"2x base, grow late, GRPO --overlap",mini_sudoku,L3,fixed,0
+"2x base, grow late, GRPO --overlap",course_schedule,L0,fixed,56
+"2x base, grow late, GRPO --overlap",course_schedule,L1,fixed,55
+"2x base, grow late, GRPO --overlap",course_schedule,L2,fixed,51
+"2x base, grow late, GRPO --overlap",course_schedule,L3,fixed,46

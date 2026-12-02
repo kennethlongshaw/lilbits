@@ -1,0 +1,66 @@
+run,stage,wall_min,gpu_kj,peak_vram_gb
+"control, GRPO 200",1 pretrain,12.4,72,1.4
+"control, GRPO 200",2 mid-train,11.0,62,2.2
+"control, GRPO 200",3a,4.6,50,6.6
+"control, GRPO 200",3b,4.9,53,6.6
+"control, GRPO 200",4 GRPO,17.9,177,7.0
+"control, GRPO 400",1 pretrain,12.4,72,1.4
+"control, GRPO 400",2 mid-train,11.0,62,2.2
+"control, GRPO 400",3a,4.6,50,6.6
+"control, GRPO 400",3b,4.9,53,6.6
+"control, GRPO 400",4 GRPO,34.8,351,7.0
+"grow late, near-identity (x0.01), GRPO 200",1 pretrain,12.4,72,1.4
+"grow late, near-identity (x0.01), GRPO 200",2 mid-train,11.0,62,2.2
+"grow late, near-identity (x0.01), GRPO 200",3a,4.6,50,6.6
+"grow late, near-identity (x0.01), GRPO 200",3b,4.9,53,6.6
+"grow late, near-identity (x0.01), GRPO 200",4 GRPO,21.1,201,8.8
+"run 2: grow late, noise U(0.05,0.10)",1 pretrain,12.4,72,1.4
+"run 2: grow late, noise U(0.05,0.10)",2 mid-train,11.0,62,2.2
+"run 2: grow late, noise U(0.05,0.10)",3a,4.6,50,6.6
+"run 2: grow late, noise U(0.05,0.10)",3b,4.9,53,6.6
+"run 2: grow late, noise U(0.05,0.10)",4 GRPO,46.9,449,8.8
+"grow late, duplicated blocks",1 pretrain,12.4,72,1.4
+"grow late, duplicated blocks",2 mid-train,11.0,62,2.2
+"grow late, duplicated blocks",3a,4.6,50,6.6
+"grow late, duplicated blocks",3b,4.9,53,6.6
+"grow late, duplicated blocks",4 GRPO,39.7,381,8.8
+E1: grow early (after stage 2),1 pretrain,12.4,72,1.4
+E1: grow early (after stage 2),2 mid-train,11.0,62,2.2
+E1: grow early (after stage 2),3a,6.1,62,8.3
+E1: grow early (after stage 2),3b,5.8,62,8.2
+E1: grow early (after stage 2),4 GRPO,40.7,388,8.7
+"E3: grow late, train new blocks only",1 pretrain,12.4,72,1.4
+"E3: grow late, train new blocks only",2 mid-train,11.0,62,2.2
+"E3: grow late, train new blocks only",3a,4.6,50,6.6
+"E3: grow late, train new blocks only",3b,4.9,53,6.6
+"E3: grow late, train new blocks only",4 GRPO,46.4,431,6.7
+E2: shrink-perturb 0.8 / 0.1,1 pretrain,12.4,72,1.4
+E2: shrink-perturb 0.8 / 0.1,2 mid-train,11.0,62,2.2
+E2: shrink-perturb 0.8 / 0.1,3a,4.6,50,6.6
+E2: shrink-perturb 0.8 / 0.1,3b,4.9,53,6.6
+E2: shrink-perturb 0.8 / 0.1,4 GRPO,30.8,320,7.0
+E2b: grow late + shrink-perturb old 0.9 / 0.01,1 pretrain,12.4,72,1.4
+E2b: grow late + shrink-perturb old 0.9 / 0.01,2 mid-train,11.0,62,2.2
+E2b: grow late + shrink-perturb old 0.9 / 0.01,3a,4.6,50,6.6
+E2b: grow late + shrink-perturb old 0.9 / 0.01,3b,4.9,53,6.6
+E2b: grow late + shrink-perturb old 0.9 / 0.01,4 GRPO,43.5,428,8.7
+E4: widen main MLP 256->512,1 pretrain,12.4,72,1.4
+E4: widen main MLP 256->512,2 mid-train,11.0,62,2.2
+E4: widen main MLP 256->512,3a,4.6,50,6.6
+E4: widen main MLP 256->512,3b,4.9,53,6.6
+E4: widen main MLP 256->512,4 GRPO,32.4,329,7.4
+"2x base, grow late",1 pretrain,33.1,190,1.7
+"2x base, grow late",2 mid-train,13.4,79,2.6
+"2x base, grow late",3a,5.8,62,8.0
+"2x base, grow late",3b,5.6,62,8.0
+"2x base, grow late",4 GRPO,61.6,561,12.0
+"2x base, grow early",1 pretrain,33.1,190,1.7
+"2x base, grow early",2 mid-train,13.4,79,2.6
+"2x base, grow early",3a,7.3,78,11.0
+"2x base, grow early",3b,7.7,80,11.0
+"2x base, grow early",4 GRPO,62.8,577,11.7
+"2x base, grow late, GRPO --overlap",1 pretrain,33.1,190,1.7
+"2x base, grow late, GRPO --overlap",2 mid-train,13.4,79,2.6
+"2x base, grow late, GRPO --overlap",3a,5.8,62,8.0
+"2x base, grow late, GRPO --overlap",3b,5.6,62,8.0
+"2x base, grow late, GRPO --overlap",4 GRPO,56.5,554,11.7

@@ -706,10 +706,18 @@ class AgentSampler:
         self.ver += 1
 
     def sample(self, probs: list[Problem], group: int, seed: int, **kw) -> list[dict]:
+        return self.submit(probs, group, seed, **kw)()
+
+    def submit(self, probs: list[Problem], group: int, seed: int, **kw):
+        """Start sampling with the current weights and return at once; calling the result waits for the rollouts.
+        The workers run while the caller trains on the GPU."""
         chunks = [probs[i :: self.n] for i in range(self.n)]
         jobs = [(self.ver, self.arrays, c, group, seed * 1000 + i, kw) for i, c in enumerate(chunks) if c]
-        res = self.pool.map(_rollout_job, jobs)
-        out: list = [None] * (len(probs) * group)
+        pending = self.pool.map_async(_rollout_job, jobs)
+        return lambda: self._gather(pending.get(), chunks, len(probs), group)
+
+    def _gather(self, res: list, chunks: list, n_probs: int, group: int) -> list[dict]:
+        out: list = [None] * (n_probs * group)
         for i, r in enumerate(res):
             for j in range(len(chunks[i])):
                 q = i + j * self.n

@@ -44,6 +44,8 @@ from lilbits.corpus import CorpusBytes  # noqa: E402
 from lilbits.measure import Meter  # noqa: E402
 
 ARCH = "hnet"
+# model sizes: "x2" doubles the 0.74M base in the main network (once per patch), so per-byte cost is unchanged
+SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6}}
 S1 = {"bytes_per_param": 100, "prose_frac": 0.2, "prose_per_task_level": 1500, "lr": 3e-3, "wd": 0.01,
       "bytes_per_step": 8192, "windows": (128, 256, 512, 1024), "seed": 0}  # fmt: skip
 # stage 2: the same data, long and variable windows, continued from stage 1 at a lower peak lr
@@ -150,7 +152,7 @@ def lm_eval(model, d: dict) -> dict:
 def cmd_pretrain(a) -> dict:
     """Stage 1: WikiText-103 + world prose, windows of 128-1,024 bytes, steps from bytes per parameter."""
     dev = ex20.device()
-    cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS}
+    cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS, **SIZES[getattr(a, "size", "base")]}
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
@@ -473,7 +475,7 @@ def cmd_grpo(a) -> dict:
     ref = ex20.load(a.src)[0].to(dev).eval()
     for q in ref.parameters():
         q.requires_grad_(False)
-    hp = {**S4, "steps": a.steps or S4["steps"]}
+    hp = {**S4, "steps": a.steps or S4["steps"], "overlap": bool(getattr(a, "overlap", False))}
     if getattr(a, "train_new", False):  # only the blocks a grow added (odd main blocks); everything else frozen
         for n, prm in model.named_parameters():
             prm.requires_grad_(n.startswith("main.") and int(n.split(".")[1]) % 2 == 1)
@@ -488,12 +490,23 @@ def cmd_grpo(a) -> dict:
     torch.cuda.reset_peak_memory_stats()
     with Meter() as mt, ex20.GpuPower() as pw:
         t0 = time.perf_counter()
-        for step in range(1, hp["steps"] + 1):
-            probs = [p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + step)]
-            ts = time.perf_counter()
+        step_probs = lambda st: [p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + st)]
+        submit = lambda st: sampler.submit(step_probs(st), hp["group"], st, max_new=hp["max_new"])
+        if hp["overlap"]:  # rollouts for step t+1 run on the CPU while the GPU trains on step t (one update stale)
             sampler.update(fused_hnet.export(model, "w8a8"))
-            outs = sampler.sample(probs, hp["group"], step, max_new=hp["max_new"])
-            sample_s += time.perf_counter() - ts
+            nxt = submit(1)
+        for step in range(1, hp["steps"] + 1):
+            probs = step_probs(step)
+            ts = time.perf_counter()
+            if hp["overlap"]:
+                outs = nxt()  # sampled with the weights from before the previous update
+                sampler.update(fused_hnet.export(model, "w8a8"))
+                if step < hp["steps"]:
+                    nxt = submit(step + 1)
+            else:
+                sampler.update(fused_hnet.export(model, "w8a8"))
+                outs = submit(step)()
+            sample_s += time.perf_counter() - ts  # with --overlap: only the time the GPU waited for rollouts
             G = hp["group"]
             rew = [agent_reward(probs[i // G], o, hp["call_cost"]) for i, o in enumerate(outs)]
             right = [float(o["answer"] is not None and W.score(probs[i // G], o["answer"]) >= 1.0)
@@ -696,16 +709,27 @@ def cmd_pipeline(a) -> None:
     f = {k: str(out / f"{k}.pt") for k, _ in STAGES}
     ns = argparse.Namespace
     sft = {"steps": 0, "log_every": 250, "scratch": False, "worked": False, "self_fix": None, "wrong_first": None}
+    grow = {"init_noise": 0.0, "noise_range": [0.05, 0.10], "seed": 0, "duplicate": False}  # Kenneth's noise init
     if not Path(f["s1"]).exists():
-        cmd_pretrain(ns(out=f["s1"], steps=0, log_every=1000, compile=False))
+        cmd_pretrain(ns(out=f["s1"], steps=0, log_every=1000, compile=False, size=a.size))
     if not Path(f["s2"]).exists():
         cmd_midtrain(ns(src=f["s1"], out=f["s2"], steps=0, log_every=500))
+    s3_src = f["s2"]
+    if a.grow == "early":  # grow after stage 2: SFT and GRPO train the grown model
+        s3_src = str(out / "s2_grown.pt")
+        if not Path(s3_src).exists():
+            cmd_grow(ns(src=f["s2"], out=s3_src, **grow))
     if not Path(f["s3a"]).exists():
-        cmd_sft(ns(src=f["s2"], out=f["s3a"], kind="general", **sft))
+        cmd_sft(ns(src=s3_src, out=f["s3a"], kind="general", **sft))
     if not Path(f["s3b"]).exists():
         cmd_sft(ns(src=f["s3a"], out=f["s3b"], kind="check", **sft))
+    s4_src = f["s3b"]
+    if a.grow == "late":  # grow right before GRPO: SFT runs on the small model
+        s4_src = str(out / "s3b_grown.pt")
+        if not Path(s4_src).exists():
+            cmd_grow(ns(src=f["s3b"], out=s4_src, **grow))
     if not Path(f["s4"]).exists():
-        cmd_grpo(ns(src=f["s3b"], out=f["s4"], steps=0, log_every=20))
+        cmd_grpo(ns(src=s4_src, out=f["s4"], steps=a.grpo_steps, log_every=20, overlap=a.overlap))
     cmd_summary(ns(dir=a.out))
 
 
@@ -760,6 +784,7 @@ def main() -> None:
     p.add_argument("--steps", type=int, default=0, help="default: 100 bytes per parameter")
     p.add_argument("--log-every", type=int, default=500)
     p.add_argument("--compile", action="store_true")
+    p.add_argument("--size", choices=sorted(SIZES), default="base")
     m = sub.add_parser("midtrain", help="stage 2")
     m.add_argument("src")
     m.add_argument("out")
@@ -786,6 +811,7 @@ def main() -> None:
     g.add_argument("--steps", type=int, default=0)
     g.add_argument("--log-every", type=int, default=10)
     g.add_argument("--train-new", action="store_true", help="train only the blocks `grow` added")
+    g.add_argument("--overlap", action="store_true", help="sample step t+1 on the CPU while the GPU trains step t")
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
@@ -813,6 +839,11 @@ def main() -> None:
     wd.add_argument("--seed", type=int, default=0)
     pp = sub.add_parser("pipeline", help="stages 1-4 in order, then the summary table")
     pp.add_argument("out")
+    pp.add_argument("--size", choices=sorted(SIZES), default="base")
+    pp.add_argument("--grow", choices=("none", "early", "late"), default="none",
+                    help="double the main network after stage 2 (early) or after stage 3b (late)")
+    pp.add_argument("--grpo-steps", type=int, default=0, help="default: S4 steps")
+    pp.add_argument("--overlap", action="store_true", help="GRPO: sample the next step while training this one")
     sm = sub.add_parser("summary", help="the summary table of a pipeline directory")
     sm.add_argument("dir")
     e = sub.add_parser("eval", help="engine eval of an agent checkpoint (stage 3 / 4)")

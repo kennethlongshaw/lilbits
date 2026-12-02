@@ -1,0 +1,185 @@
+"""Every metric of every example-22 run in one place, read from the checkpoints, engine evals and exports.
+
+    uv run python examples/22_report.py results/agent_pipeline/runs.json results/agent_pipeline/metrics
+
+Writes <out>.json (all numbers) and <out>.md (tables). For each final checkpoint it walks the `from` chain back
+through GRPO, growth, SFT 3b / 3a, mid-training and pretraining, so training cost is the whole pipeline's.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from lilbits import agent_world as W
+
+STAGE_KEYS = ("pretrain", "midtrain", "sft", "grown", "perturbed", "widened", "grpo")
+GUESS = {"circuit_logic": (53, 57, 53, 59), "course_schedule": (50, 54, 51, 54), "knights_knaves": (1, 1, 1, 1),
+         "mini_sudoku": (3, 4, 4, 4)}  # fmt: skip
+METRICS = {"acc": "answers right", "pass@k": "pass@16", "instruct": "instruction answers", "tools": "general tools",
+           "tool_call": "check calls parse", "fixed": "right after a check said 'n broken'"}  # fmt: skip
+
+
+def cfg_of(path: str) -> dict:
+    return torch.load(path, map_location="cpu", weights_only=False)["cfg"]
+
+
+def chain(path: str) -> list[dict]:
+    """Training stages behind a checkpoint, oldest first: name, wall_s, gpu_kj, peak VRAM, sample_s."""
+    out, p = [], path
+    while p:
+        c = cfg_of(p)
+        key = [k for k in c if k in STAGE_KEYS and isinstance(c[k], dict)][-1]
+        r = c[key]
+        name = {"sft": f"3{'b' if r.get('kind') == 'check' else 'a'}", "grpo": "4 GRPO"}.get(key, key)
+        if key in ("pretrain", "midtrain"):
+            for k in ("pretrain", "midtrain") if key == "midtrain" else ("pretrain",):
+                rr = c[k]
+                out.append({"stage": {"pretrain": "1 pretrain", "midtrain": "2 mid-train"}[k], "wall_s": rr["wall_s"],
+                            "gpu_kj": rr["gpu_energy_kj"],
+                            "vram_mib": rr.get("peak_vram_mib", rr.get("gpu_peak_alloc_mib", 0))})  # fmt: skip
+            break
+        if key in ("grown", "perturbed", "widened"):
+            out.append({"stage": key, "wall_s": 0.0, "gpu_kj": 0.0, "vram_mib": 0.0})
+        else:
+            out.append({"stage": name, "wall_s": r["wall_s"], "gpu_kj": r["gpu_energy_kj"],
+                        "vram_mib": r.get("peak_vram_mib", r.get("gpu_peak_alloc_mib", 0)),
+                        "sample_s": r.get("sample_s"), "steps": r.get("steps")})  # fmt: skip
+        p = r.get("from")
+    order = {"1 pretrain": 0, "2 mid-train": 1}
+    first = sorted([s for s in out if s["stage"] in order], key=lambda s: order[s["stage"]])
+    return first + [s for s in reversed(out) if s["stage"] not in order]
+
+
+def run_metrics(name: str, ckpt: str) -> dict | None:
+    if not Path(ckpt).exists():
+        return None
+    from lilbits.inference.fused_hnet import FusedHNet
+
+    base = ckpt[: -len(".pt")]
+    ev = json.loads(Path(base + ".eval3.json").read_text())
+    exp = json.loads(Path(base + ".w8a8.export.json").read_text())
+    arrays = dict(np.load(base + ".w8a8.npz"))
+    c = cfg_of(ckpt)
+    sd = torch.load(ckpt, map_location="cpu", weights_only=False)["state"]
+    m = {"name": name, "ckpt": ckpt, "params": sum(v.numel() for v in sd.values()),
+         "shape": f"enc {c['n_enc']}x{c['d_outer']}, main {c['n_main']}x{c['d_main']}"
+                  + (f" (mlp {c['main_mlp']})" if c.get("main_mlp") else "") + f", dec {c['n_dec']}x{c['d_outer']}",
+         "bundle_kb": exp["bundle_bytes"] / 1024, "state_kb": FusedHNet(arrays).state_bytes() / 1024,
+         "ms_episode": ev["_us_per_episode"] / 1e3, "calls_episode": ev["_calls_per_episode"],
+         "bpb_s1": c["pretrain"]["bpb_wikitext"], "bpb_s2_long": c["midtrain"]["by_position_wikitext"]["4096-8192"],
+         "stages": chain(ckpt)}  # fmt: skip
+    m["train_min"] = sum(s["wall_s"] for s in m["stages"]) / 60
+    m["train_kj"] = sum(s["gpu_kj"] for s in m["stages"])
+    m["peak_vram_gb"] = max(s["vram_mib"] for s in m["stages"]) / 1024
+    g = [s for s in m["stages"] if s["stage"] == "4 GRPO"][-1]
+    m["grpo_min"], m["grpo_sample_min"], m["grpo_steps"] = g["wall_s"] / 60, (g["sample_s"] or 0) / 60, g["steps"]
+    for k in METRICS:
+        # nan: not measured (pass@k only at L0-L2; 'fixed' only where a check said 'n broken')
+        m[k] = {t: [100 * ev[f"{t}/L{lv}"].get(k, float("nan")) if not (k == "pass@k" and lv == 3) else float("nan")
+                    for lv in range(4)] for t in W.TASKS}  # fmt: skip
+        m[k]["mean"] = [nanmean([m[k][t][lv] for t in W.TASKS]) for lv in range(4)]
+    return m
+
+
+def nanmean(xs: list[float]) -> float:
+    ok = [x for x in xs if x == x]
+    return sum(ok) / len(ok) if ok else float("nan")
+
+
+def fmt4(xs) -> str:
+    return " / ".join("–" if x != x else f"{x:.0f}" for x in xs)
+
+
+def markdown(rows: list[dict]) -> str:
+    L = ["# Example 22: all runs, all metrics", "",
+         "Generated by `examples/22_report.py` from the checkpoints, engine evals (400 test problems per level, greedy,"
+         " W8A8 engine on one pinned core) and W8A8 exports. Levels L0 / L1 / L2 / L3 (L3 never trained).", "",
+         "## Runtime and training cost", "",
+         "| run | params | shape | WikiText bpb (stage 1 / stage 2 at 4-8 KB) | bundle KiB | state KiB | ms / episode |"
+         " calls / episode | train min | GPU kJ | peak VRAM GB | GRPO min (sampling) |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+    for r in rows:
+        L.append(f"| {r['name']} | {r['params'] / 1e6:.2f}M | {r['shape']} | "
+                 f"{r['bpb_s1']:.2f} / {r['bpb_s2_long']:.2f} | {r['bundle_kb']:.0f} | {r['state_kb']:.0f} | "
+                 f"{r['ms_episode']:.1f} | {r['calls_episode']:.2f} | {r['train_min']:.0f} | {r['train_kj']:.0f} | "
+                 f"{r['peak_vram_gb']:.1f} | {r['grpo_min']:.0f} ({r['grpo_sample_min']:.0f}) |")  # fmt: skip
+    for k, title in METRICS.items():
+        L += ["", f"## {title} (%), task mean and per task", "",
+              "| run | mean | " + " | ".join(W.TASKS) + " |", "|---|---|" + "---|" * len(W.TASKS)]  # fmt: skip
+        if k == "acc":
+            L.append("| always the most common answer | " + fmt4(
+                [sum(GUESS[t][lv] for t in W.TASKS) / 4 for lv in range(4)]) + " | "
+                + " | ".join(fmt4(GUESS[t]) for t in W.TASKS) + " |")  # fmt: skip
+        for r in rows:
+            L.append(f"| {r['name']} | **{fmt4(r[k]['mean'])}** | " + " | ".join(fmt4(r[k][t]) for t in W.TASKS) + " |")
+    L += ["", "## Training stages per run (wall min / GPU kJ / peak VRAM GB)", ""]
+    for r in rows:
+        L.append(f"- **{r['name']}**: " + "; ".join(
+            f"{s['stage']} {s['wall_s'] / 60:.1f} / {s['gpu_kj']:.0f} / {s['vram_mib'] / 1024:.1f}"
+            for s in r["stages"] if s["wall_s"]) + "; " + ", ".join(
+            s["stage"] for s in r["stages"] if not s["wall_s"]))  # fmt: skip
+    return "\n".join(L) + "\n"
+
+
+def write_csvs(rows: list[dict], out: Path) -> None:
+    """Flat tables for dashboards: <out>_runs.csv (one row per run), <out>_tasks.csv (run x task x level x metric),
+    <out>_stages.csv (run x training stage)."""
+    import csv
+
+    cols = ["run", "group", "params_m", "shape", "bpb_stage1", "bpb_stage2_4_8kb", "bundle_kib", "state_kib",
+            "ms_per_episode", "calls_per_episode", "train_min", "gpu_kj", "peak_vram_gb", "grpo_min",
+            "grpo_sampling_min"]
+    cols += [f"{k}_L{lv}" for k in ("acc", "pass16", "instruct", "tools", "tool_call") for lv in range(4)]
+    key = {"pass16": "pass@k"}
+    with open(f"{out}_runs.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        for r in rows:
+            base = [r["name"], r.get("group", ""), round(r["params"] / 1e6, 3), r["shape"], round(r["bpb_s1"], 3),
+                    round(r["bpb_s2_long"], 3), round(r["bundle_kb"]), round(r["state_kb"]), round(r["ms_episode"], 2),
+                    round(r["calls_episode"], 2), round(r["train_min"], 1), round(r["train_kj"]),
+                    round(r["peak_vram_gb"], 1), round(r["grpo_min"], 1), round(r["grpo_sample_min"], 1)]
+            lv_vals = [r[key.get(k, k)]["mean"][lv] for k in ("acc", "pass16", "instruct", "tools", "tool_call")
+                       for lv in range(4)]
+            w.writerow(base + ["" if v != v else round(v, 1) for v in lv_vals])
+    with open(f"{out}_tasks.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["run", "task", "level", "metric", "value"])
+        for lv in range(4):
+            for t in W.TASKS:
+                w.writerow(["always the most common answer", t, f"L{lv}", "acc", GUESS[t][lv]])
+        for r in rows:
+            for k in METRICS:
+                for t in W.TASKS:
+                    for lv in range(4):
+                        v = r[k][t][lv]
+                        if v == v:
+                            w.writerow([r["name"], t, f"L{lv}", k, round(v)])
+    with open(f"{out}_stages.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["run", "stage", "wall_min", "gpu_kj", "peak_vram_gb"])
+        for r in rows:
+            for s in r["stages"]:
+                if s["wall_s"]:
+                    w.writerow([r["name"], s["stage"], round(s["wall_s"] / 60, 1), round(s["gpu_kj"]),
+                                round(s["vram_mib"] / 1024, 1)])
+
+
+def main() -> None:
+    spec, out = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+    rows = [m for s in spec if (m := run_metrics(s["name"], s["ckpt"])) is not None]
+    for s, r in zip([s for s in spec if Path(s["ckpt"]).exists()], rows, strict=True):
+        r["group"] = s.get("group", "")
+    out.with_suffix(".json").write_text(json.dumps(rows, indent=1))
+    out.with_suffix(".md").write_text(markdown(rows))
+    write_csvs(rows, out)
+    print(markdown(rows))
+
+
+if __name__ == "__main__":
+    main()

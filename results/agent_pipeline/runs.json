@@ -1,0 +1,15 @@
+[
+  {"name": "control, GRPO 200", "ckpt": "runs/22v2/s4.pt", "group": "0.74M base"},
+  {"name": "control, GRPO 400", "ckpt": "runs/22ctl/s4_400.pt", "group": "0.74M base"},
+  {"name": "grow late, near-identity (x0.01), GRPO 200", "ckpt": "runs/22grow/s4.pt", "group": "0.74M base, depth growth"},
+  {"name": "run 2: grow late, noise U(0.05,0.10)", "ckpt": "runs/22grow2/s4.pt", "group": "0.74M base, depth growth"},
+  {"name": "grow late, duplicated blocks", "ckpt": "runs/22grow3/s4.pt", "group": "0.74M base, depth growth"},
+  {"name": "E1: grow early (after stage 2)", "ckpt": "runs/e1/s4.pt", "group": "0.74M base, depth growth"},
+  {"name": "E3: grow late, train new blocks only", "ckpt": "runs/e3/s4.pt", "group": "0.74M base, depth growth"},
+  {"name": "E2: shrink-perturb 0.8 / 0.1", "ckpt": "runs/e2/s4.pt", "group": "0.74M base, other"},
+  {"name": "E2b: grow late + shrink-perturb old 0.9 / 0.01", "ckpt": "runs/e2b/s4.pt", "group": "0.74M base, other"},
+  {"name": "E4: widen main MLP 256->512", "ckpt": "runs/e4/s4.pt", "group": "0.74M base, other"},
+  {"name": "2x base, grow late", "ckpt": "runs/22x2_late/s4.pt", "group": "1.54M base"},
+  {"name": "2x base, grow early", "ckpt": "runs/22x2_early/s4.pt", "group": "1.54M base"},
+  {"name": "2x base, grow late, GRPO --overlap", "ckpt": "runs/22x2_overlap/s4.pt", "group": "1.54M base"}
+]
