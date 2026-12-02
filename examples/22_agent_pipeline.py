@@ -49,13 +49,19 @@ SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
          "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5}}
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
 # the 10M model trains at ~1.5 MB/s on an RTX 4090 vs ~0.2 MB/s in fp32 eager with 8 KB steps
-FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 65536}  # 4 x 64 KB micro-batches (peak 6.5 GB eager, `tune mem`)
+FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 65536}  # 4 x 64 KB micro-batches
 S1 = {"bytes_per_param": 100, "prose_frac": 0.2, "prose_per_task_level": 1500, "lr": 3e-3, "wd": 0.01,
       "bytes_per_step": 8192, "windows": (128, 256, 512, 1024), "seed": 0}  # fmt: skip
 # stage 2: the same data, long and variable windows, continued from stage 1 at a lower peak lr
 S2 = {"steps": 3000, "prose_frac": 0.2, "lr": 1e-3, "wd": 0.01, "bytes_per_step": 16384,
       "windows": (512, 1024, 2048, 4096), "seed": 2}  # fmt: skip
 POSITIONS = ((0, 512), (512, 1024), (1024, 2048), (2048, 4096), (4096, 8192))
+POSITIONS_LONG = (*POSITIONS, (8192, 16384), (16384, 32768))
+# stages 1 + 2 as one run (--length-curriculum): windows 128 B-16 KB; the longest window allowed doubles from 1 KB at
+# 40% of the bytes to 16 KB at 85%; each step's rows are at the longest allowed window half the time, else at a
+# shorter one drawn uniformly, so short contexts stay in the mix
+LENGTH_CURRICULUM = {"windows": (128, 256, 512, 1024, 2048, 4096, 8192, 16384),
+                     "length_curriculum": ((0.0, 1024), (0.4, 2048), (0.55, 4096), (0.7, 8192), (0.85, 16384))}
 
 
 def _bytes(text: str, dev: str) -> torch.Tensor:
@@ -77,27 +83,33 @@ def bpb_on(model, data: torch.Tensor, dev: str, rows: int = 64, length: int = 51
 
 
 @torch.no_grad()
-def bpb_by_position(model, data: torch.Tensor, dev: str, rows: int = 16, seed: int = 998) -> dict:
-    """Held-out bits per byte by byte position in 8 KB windows: does the model still use context past its training
-    windows?"""
+def bpb_by_position(model, data: torch.Tensor, dev: str, rows: int = 16, seed: int = 998,
+                    positions=POSITIONS) -> dict:  # fmt: skip
+    """Held-out bits per byte by byte position in windows as long as the last position bucket: does the model still
+    use context past its training windows?"""
     g = torch.Generator(device=dev).manual_seed(seed)
-    L = POSITIONS[-1][1]
+    L = positions[-1][1]
     ix = torch.randint(0, len(data) - L - 1, (rows, 1), device=dev, generator=g)
     x = data[ix + torch.arange(L + 1, device=dev)].long()
     model.eval()
     ce = torch.cat([F.cross_entropy(model(xb[:, :-1])[0].transpose(1, 2), xb[:, 1:], reduction="none")
-                    for xb in x.split(4)]).mean(0) / math.log(2)  # fmt: skip
+                    for xb in x.split(max(1, 4 * POSITIONS[-1][1] // L))]).mean(0) / math.log(2)  # fmt: skip
     model.train()
-    return {f"{lo}-{hi}": ce[lo:hi].mean().item() for lo, hi in POSITIONS}
+    return {f"{lo}-{hi}": ce[lo:hi].mean().item() for lo, hi in positions}
 
 
-def stage_data(dev: str) -> dict:
+def stage_data(dev: str, tools: bool = False) -> dict:
     t = time.perf_counter()
     d = {"wiki": CorpusBytes("train", source=ex20.CORPUS).data.to(dev),
          "prose": _bytes(W.prose_corpus(S1["prose_per_task_level"]), dev),
          "wiki_test": CorpusBytes("test", source=ex20.CORPUS).data.to(dev),
          # held-out world prose: the setups of the test problems (never trained on), levels 0-3, grouped by task
          "prose_test": _bytes("\n\n".join(W.prose(p) for lv in range(4) for p in W.test_set(lv)), dev)}  # fmt: skip
+    if tools:  # NousResearch/hermes-function-calling-v1 in chat bytes (lilbits.tool_corpus)
+        from lilbits import tool_corpus
+
+        tr, te = tool_corpus.splits()
+        d["tools"], d["tools_test"] = _bytes(tr, dev), _bytes(te, dev)
     d["data_s"] = time.perf_counter() - t
     return d
 
@@ -125,11 +137,23 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
     with Meter() as mt, ex20.GpuPower() as pw:
         t0 = time.perf_counter()
         for step in range(1, steps + 1):
-            L = hp["windows"][int(torch.randint(len(hp["windows"]), (1,), generator=gl))]
+            if "length_curriculum" in hp:  # longest window allowed grows with progress; half the rows at it
+                ws, frac = hp["windows"], (step - 1) / steps
+                top = max(w for p0, w in hp["length_curriculum"] if frac >= p0)
+                allowed = [w for w in ws if w <= top]
+                if len(allowed) > 1 and float(torch.rand(1, generator=gl)) >= 0.5:
+                    L = allowed[int(torch.randint(len(allowed) - 1, (1,), generator=gl))]
+                else:
+                    L = allowed[-1]
+            else:
+                L = hp["windows"][int(torch.randint(len(hp["windows"]), (1,), generator=gl))]
             B = max(1, hp["bytes_per_step"] // L)
-            n_p = int((torch.rand(B, generator=gl) < hp["prose_frac"]).sum())
+            u = torch.rand(B, generator=gl)
+            n_p = int((u < hp["prose_frac"]).sum())
+            tf = hp.get("tools_frac", 0.0)  # tool-calling conversations (lilbits.tool_corpus), when given
+            n_t = int(((u >= hp["prose_frac"]) & (u < hp["prose_frac"] + tf)).sum()) if tf else 0
             rows = []
-            for data, n in ((d["prose"], n_p), (d["wiki"], B - n_p)):
+            for data, n in ((d["prose"], n_p), (d.get("tools"), n_t), (d["wiki"], B - n_p - n_t)):
                 if n:
                     ix = torch.randint(0, len(data) - L - 1, (n, 1), device=dev, generator=g)
                     rows.append(data[ix + torch.arange(L + 1, device=dev)])
@@ -164,11 +188,13 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
     return {**rec, "steps": steps, "log": log}
 
 
-def lm_eval(model, d: dict) -> dict:
+def lm_eval(model, d: dict, positions=POSITIONS) -> dict:
     dev = ex20.device()
-    return {"bpb_wikitext": bpb_on(model, d["wiki_test"], dev), "bpb_world_prose": bpb_on(model, d["prose_test"], dev),
-            "by_position_wikitext": bpb_by_position(model, d["wiki_test"], dev),
-            "by_position_world_prose": bpb_by_position(model, d["prose_test"], dev)}  # fmt: skip
+    tools = {"bpb_tools": bpb_on(model, d["tools_test"], dev)} if "tools_test" in d else {}
+    return {**tools, "bpb_wikitext": bpb_on(model, d["wiki_test"], dev),
+            "bpb_world_prose": bpb_on(model, d["prose_test"], dev),
+            "by_position_wikitext": bpb_by_position(model, d["wiki_test"], dev, positions=positions),
+            "by_position_world_prose": bpb_by_position(model, d["prose_test"], dev, positions=positions)}  # fmt: skip
 
 
 def cmd_pretrain(a) -> dict:
@@ -180,16 +206,20 @@ def cmd_pretrain(a) -> dict:
         S1["bytes_per_param"] = a.bytes_per_param
     if getattr(a, "lr", 0):
         S1["lr"] = a.lr
+    if getattr(a, "length_curriculum", False):  # stages 1 + 2 in one run
+        S1 = {**S1, **LENGTH_CURRICULUM}
+    if getattr(a, "tools_frac", 0):  # rows of tool-calling conversations, taken from the WikiText share
+        S1["tools_frac"] = a.tools_frac
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
-    d = stage_data(dev)
+    d = stage_data(dev, tools=bool(S1.get("tools_frac")))
     steps = a.steps or math.ceil(S1["bytes_per_param"] * n_params / S1["bytes_per_step"])
     print(f"stage 1: {n_params:,} params, {steps} steps x {S1['bytes_per_step']} bytes, world prose "
           f"{len(d['prose']) / 1e6:.1f} MB ({S1['prose_frac']:.0%} of rows), data built in {d['data_s']:.0f} s",
           flush=True)  # fmt: skip
     rec = lm_stage(model, S1, d, steps, a.log_every, a.compile)
-    res = lm_eval(model, d)
+    res = lm_eval(model, d, POSITIONS_LONG if "length_curriculum" in S1 else POSITIONS)
     cfg["pretrain"] = {**S1, **rec, **res, "data_s": d["data_s"]}
     cfg["eval"] = {"bytes_per_patch": 5.9}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +234,12 @@ def cmd_testbpb(a) -> None:
     """Bits per byte on the whole WikiText-103 test split (1.24 MB) in non-overlapping windows (state reset per
     window), bf16: the number to compare models by; lm_eval's samples are 32 KB."""
     dev = ex20.device()
-    test = CorpusBytes("test", source=ex20.CORPUS).data.to(dev)
+    if a.tools:  # the held-out Hermes function-calling conversations instead
+        from lilbits import tool_corpus
+
+        test, name = _bytes(tool_corpus.splits()[1], dev), "Hermes FC test"
+    else:
+        test, name = CorpusBytes("test", source=ex20.CORPUS).data.to(dev), "WikiText-103 test"
     L = a.window
     for path in a.ckpts:
         model = ex20.load(path)[0].to(dev).eval()
@@ -216,7 +251,7 @@ def cmd_testbpb(a) -> None:
                 logits = model(x[:, :-1])[0].float()
                 tot += F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten(), reduction="sum").item()
                 cnt += x[:, 1:].numel()
-        print(f"{path}: WikiText-103 test, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb",
+        print(f"{path}: {name}, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb",
               flush=True)  # fmt: skip
 
 
@@ -234,8 +269,10 @@ def cmd_tune(a) -> None:
     torch.cuda.set_per_process_memory_fraction(0.75)
     if a.what == "mem":
         best = {}
-        for L in S1["windows"]:
+        for L in a.windows or S1["windows"]:
             for kb in (16, 32, 64, 128, 256, 512):
+                if kb * 1024 < L:
+                    continue
                 B = kb * 1024 // L
                 ix = torch.randint(0, len(d["wiki"]) - L - 1, (B, 1), device=dev)
                 x = d["wiki"][ix + torch.arange(L + 1, device=dev)].long()
@@ -898,6 +935,9 @@ def main() -> None:
     p.add_argument("--size", choices=sorted(SIZES), default="base")
     p.add_argument("--fast", action="store_true", help="bf16 + torch.compile + 256 KB steps (use the fast extra)")
     p.add_argument("--bytes-per-param", type=float, default=0)
+    p.add_argument("--tools-frac", type=float, default=0, help="share of rows from lilbits.tool_corpus (Hermes FC)")
+    p.add_argument("--length-curriculum", action="store_true",
+                   help="stages 1 + 2 as one run: windows grow from 1 KB to 16 KB (LENGTH_CURRICULUM)")
     p.add_argument("--lr", type=float, default=0)
     m = sub.add_parser("midtrain", help="stage 2")
     m.add_argument("src")
@@ -912,9 +952,11 @@ def main() -> None:
     tu.add_argument("--budget", type=float, default=14.0, help="mem: peak GB allowed (eager; compiled uses less)")
     tu.add_argument("--steps", type=int, default=300)
     tu.add_argument("--micro-kb", type=int, default=0)
+    tu.add_argument("--windows", type=int, nargs="*", help="mem: window lengths (default: stage 1's)")
     tb = sub.add_parser("testbpb", help="bpb on the whole WikiText-103 test split")
     tb.add_argument("ckpts", nargs="+")
     tb.add_argument("--window", type=int, default=4096)
+    tb.add_argument("--tools", action="store_true", help="score the Hermes function-calling test split instead")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
