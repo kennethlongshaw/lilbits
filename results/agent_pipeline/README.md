@@ -60,6 +60,31 @@ one (`grow`), then GRPO. Engine A/B on the same 400 problems per level, task-mea
   nothing at 200 steps.
 - Cost of growth: +25-35% CPU per episode, +63% bundle. knights_knaves and mini_sudoku stay at 0% in every variant.
 
+### Other ways to expand (E1-E4, 2026-12-01)
+
+Same pipeline and engine A/B, GRPO 400 steps, task mean L0 / L1 / L2 / L3 (course_schedule per level in brackets):
+
+| variant | answers | course_schedule | ms / episode | vs run 2 (noise-grown above) |
+|---|---|---|---|---|
+| control, no growth | 38.2 / 31.0 / 29.0 / 29.0% | 75 / 48 / 49 / 48 | 6.9 | |
+| run 2: grow depth before GRPO, noise init | **42.2 / 35.5 / 29.2 / 33.5%** | 91 / 61 / 37 / 49 | 8.8 | |
+| E1: grow depth after stage 2 (then 3a, 3b, GRPO) | 41.8 / 35.2 / 33.2 / 32.5% | 85 / 62 / 51 / 46 | 9.4 | tie at every level |
+| E2: shrink and perturb, no growth (x 0.8 + 0.1 x fresh init) | 17.2 / 17.0 / 9.2 / 6.8% | 0 / 0 / 0 / 0 | 6.5 | far worse (p < 1e-11 vs control) |
+| E2b: grown, old weights x 0.9 + 0.01 x fresh init | 36.2 / 24.5 / 21.5 / 21.5% | 72 / 17 / 6 / 1 | 8.7 | worse at every level, p <= 1e-4 |
+| E3: grown, train only the new blocks | 36.0 / 31.8 / 30.8 / 30.2% | 72 / 46 / 45 / 50 | 9.6 | worse at L0 (p = 1e-4) and L3 (p = 0.03) |
+| E4: widen main MLP 256 -> 512 (Net2Wider + 1% noise, 1.03M params) | 40.5 / 33.0 / 23.8 / 24.5% | 85 / 51 / 20 / 11 | 7.5 | worse at every level, p <= 0.04 |
+
+- Depth growth with noise init is the only expansion that beats the control; when it happens (after stage 2 or
+  right before GRPO) does not matter after RL, but growing after stage 2 already lifts 3b from 28 / 19 / 14 / 4% to
+  33 / 30 / 26 / 22%.
+- Shrink and perturb does not suit this model: GDN q.k products, gates and SwiGLU gate x up multiply weights, so
+  scaling every matrix moves the output far (max logit change 14 at x 0.9, 20 at x 0.8 with no noise, 40 at the
+  paper's x 0.4; the noise barely matters). Both settings cost course_schedule above L0.
+- Freezing the old blocks (LLaMA Pro) learns slower (train accuracy still rising at step 400) and ends at the control.
+- Width growth is cheaper at runtime (+8% per episode vs +28% for depth) but loses the hard course levels.
+- circuit_logic is stable across all variants (68-87%); course_schedule at L1-L3 is what moves, so single-seed
+  differences there carry the most noise.
+
 ## First design (single stage 3)
 
 | stage | wall min | GPU kJ | peak VRAM GB | result |

@@ -628,11 +628,21 @@ def cmd_perturb(a) -> None:
     model, ck = ex20.load(a.src)
     fresh = ex20.build(ck["cfg"]).state_dict()
     sd = model.state_dict()
+    x = torch.randint(0, 256, (2, 512), device=next(model.parameters()).device)
+    model.eval()
+    with torch.no_grad():
+        before = model(x)[0]
+    new_blocks = set()
+    if a.old_only and "grown" in ck["cfg"]:  # grow puts a new block after each old one: odd main indices
+        new_blocks = {f"main.{i}." for i in range(1, ck["cfg"]["n_main"], 2)}
     for k, v in sd.items():
-        if v.dim() >= 2 and k != "embed.weight":
+        if v.dim() >= 2 and k != "embed.weight" and not any(k.startswith(b) for b in new_blocks):
             sd[k] = a.shrink * v + a.noise * fresh[k]
     model.load_state_dict(sd)
-    cfg = {**ck["cfg"], "perturbed": {"from": a.src, "shrink": a.shrink, "noise": a.noise}}
+    with torch.no_grad():
+        diff = (model(x)[0] - before).abs().max().item()
+    cfg = {**ck["cfg"], "perturbed": {"from": a.src, "shrink": a.shrink, "noise": a.noise, "old_only": bool(new_blocks),
+                                      "max_logit_diff": diff}}
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": ck.get("step", 0), "log": ck.get("log", [])}, a.out)
     print(json.dumps({"perturbed": a.out, **cfg["perturbed"]}), flush=True)
 
@@ -793,6 +803,7 @@ def main() -> None:
     pt.add_argument("out")
     pt.add_argument("--shrink", type=float, default=0.8)
     pt.add_argument("--noise", type=float, default=0.1, help="x a fresh random init of each weight matrix")
+    pt.add_argument("--old-only", action="store_true", help="leave the blocks `grow` added untouched")
     pt.add_argument("--seed", type=int, default=0)
     wd = sub.add_parser("widen", help="Net2Wider on the main network's MLPs")
     wd.add_argument("src")
