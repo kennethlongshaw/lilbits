@@ -121,6 +121,8 @@ def cmd_train(a) -> None:
         )  # fmt: skip
         cfg["corpus"] = a.corpus
         cfg["conv_size"] = a.conv_size
+        if a.main_mixer != "gdn":
+            cfg.update(main_mixer=a.main_mixer, main_rank=a.main_rank, main_per_offset=not a.main_shared)
         ck = None
     corpus = cfg.get("corpus", "mixed")  # checkpoints from before --corpus trained on mixed
     torch.manual_seed(cfg["seed"])
@@ -212,9 +214,12 @@ def describe(cfg: dict) -> str:
     conv = f", conv {cfg['conv_size']}" if cfg.get("conv_size", 1) > 1 else ""
     if cfg["arch"] == "plain":
         return f"plain GDN d{cfg['d']} x{cfg['layers']}, {cfg['heads']} heads{conv}"
+    main = ""
+    if cfg.get("main_mixer", "gdn") == "grassmann":
+        main = f" Grassmann r{cfg['main_rank']}" + ("" if cfg.get("main_per_offset", True) else " shared")
     return (
-        f"space H-Net ({cfg['align']}) enc {cfg['n_enc']}x{cfg['d_outer']}, main {cfg['n_main']}x{cfg['d_main']}, "
-        f"dec {cfg['n_dec']}x{cfg['d_outer']}{conv}"
+        f"space H-Net ({cfg['align']}) enc {cfg['n_enc']}x{cfg['d_outer']}, main {cfg['n_main']}x{cfg['d_main']}"
+        f"{main}, dec {cfg['n_dec']}x{cfg['d_outer']}{conv}"
     )
 
 
@@ -325,6 +330,9 @@ def main() -> None:
     t.add_argument("--max-patch", type=int, default=16)
     t.add_argument("--conv-size", type=int, default=1,
                    help="causal depthwise conv on GDN q/k/v (1: off); history is kept in decode state")  # fmt: skip
+    t.add_argument("--main-mixer", choices=["gdn", "grassmann"], default="gdn", help="hnet: main network mixer")
+    t.add_argument("--main-rank", type=int, default=10, help="hnet grassmann main: rank r")
+    t.add_argument("--main-shared", action="store_true", help="hnet grassmann main: one Plücker projection (paper)")
     t.add_argument("--steps", type=int, default=3000)
     t.add_argument("--batch", type=int, default=16)
     t.add_argument("--seq", type=int, default=256)

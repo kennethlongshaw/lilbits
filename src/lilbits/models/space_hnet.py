@@ -28,6 +28,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from lilbits.layers.ffn import SwiGLU
+from lilbits.mixers.grassmann import GrassmannMixer
 from lilbits.models.byte_latent import cap_patches, spacelike
 from lilbits.models.decision import StatefulBlock
 
@@ -44,6 +46,12 @@ class SpaceHNetConfig:
     align: str = "end"  # end | start
     max_patch: int = 16
     conv_size: int = 1  # causal depthwise conv width on every GDN block's q / k / v (1: a per-channel scale)
+    # main network mixer: "gdn", or "grassmann" (mixers/grassmann.py: Plücker features of (z_{p-D}, z_p) over patch
+    # offsets D, so offset 16 reaches ~16 words back; per-offset projections, see results/grassmann)
+    main_mixer: str = "gdn"
+    main_rank: int = 10
+    main_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
+    main_per_offset: bool = True
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -67,6 +75,23 @@ def _gdn_stack(n: int, d: int, heads: int, conv_size: int = 1) -> nn.ModuleList:
     return nn.ModuleList(StatefulBlock(d, heads, lin, "gdn", conv_size=conv_size) for _ in range(n))
 
 
+class GrassmannBlock(nn.Module):
+    """Pre-norm residual block like StatefulBlock, Grassmann mixing instead of GDN: h + (mix(x) - x) with
+    x = RMSNorm(h) (the gate's update), then h + SwiGLU(RMSNorm(h)). State: the mixer's fixed z history."""
+
+    def __init__(self, d: int, rank: int, offsets, per_offset: bool):
+        super().__init__()
+        self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
+        self.mixer = GrassmannMixer(d, rank, tuple(offsets), per_offset=per_offset)
+        self.mlp = SwiGLU(d, int(d * 8 / 3) // 8 * 8, lambda i, o: nn.Linear(i, o, bias=False))
+
+    def forward(self, x: torch.Tensor, state=None):
+        n = self.n1(x)
+        m, state = self.mixer(n, state, return_state=True)
+        x = x + m - n
+        return x + self.mlp(self.n2(x)), state
+
+
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
     states = states or [None] * len(blocks)
     new = []
@@ -86,7 +111,14 @@ class SpaceHNet(nn.Module):
         self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer, cfg.conv_size)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
-        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size)
+        if cfg.main_mixer == "grassmann":
+            self.main = nn.ModuleList(
+                GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset) for _ in range(cfg.n_main)
+            )
+        elif cfg.main_mixer == "gdn":
+            self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size)
+        else:
+            raise ValueError(f"main_mixer must be gdn or grassmann, not {cfg.main_mixer!r}")
         self.n_down = nn.RMSNorm(dm)
         self.down = nn.Linear(dm, do, bias=False)
         self.residual = nn.Linear(do, do, bias=False)
