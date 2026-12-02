@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dense 301 ce 1.989 {'step': 301, 'resid_rms': [2.384]}
+dense 602 ce 1.789 {'step': 602, 'resid_rms': [3.505]}
+dense 903 ce 1.685 {'step': 903, 'resid_rms': [4.216]}
+dense 1204 ce 1.634 {'step': 1204, 'resid_rms': [4.71]}
+dense 1505 ce 1.584 {'step': 1505, 'resid_rms': [4.863]}
+dense 1806 ce 1.531 {'step': 1806, 'resid_rms': [4.864]}
+dense 2107 ce 1.511 {'step': 2107, 'resid_rms': [4.828]}
+dense 2408 ce 1.506 {'step': 2408, 'resid_rms': [4.706]}
+dense 2709 ce 1.468 {'step': 2709, 'resid_rms': [4.596]}
+dense 3010 ce 1.474 {'step': 3010, 'resid_rms': [4.51]}
+dense 3018 ce 1.479 {'step': 3018, 'resid_rms': [4.521]}
+
+== train ==
+  dense                            {steps: 3018, stage_ends: None, ce_curve: [2.6753700583480127, 1.8486579846702145, 1.7199017324320898, 1.6615151804546977, 1.6018747265552762, 1.5594656297138758, 1.5306273211672456, 1.5027820374878538, 1.480515155681344, 1.4723428737285524], monitor: [{'step': 301, 'resid_rms': [2.384]}, {'step': 602, 'resid_rms': [3.505]}, {'step': 903, 'resid_rms': [4.216]}, {'step': 1204, 'resid_rms': [4.71]}, {'step': 1505, 'resid_rms': [4.863]}, {'step': 1806, 'resid_rms': [4.864]}, {'step': 2107, 'resid_rms': [4.828]}, {'step': 2408, 'resid_rms': [4.706]}, {'step': 2709, 'resid_rms': [4.596]}, {'step': 3010, 'resid_rms': [4.51]}, {'step': 3018, 'resid_rms': [4.521]}], wall_s: 2974, cpu_s: 2929, cpu_util: 0.9849, peak_extra_mib: 826.9, params: 630112, train_bytes: 12361728, bytes_per_param: 19.62}
+  wall_s                           2982
+  cpu_s                            2934
+  cpu_util                         0.984
+  peak_extra_mib                   1323
+
+== test ==
+  dense                            {bpb: 2.109, params: 630112, monitor: {resid_rms: [4.526]}}
+  wall_s                           4.961
+  cpu_s                            4.542
+  cpu_util                         0.9155
+  peak_extra_mib                   59.49
+
+== infer ==
+  threads                          1
+  dense                            {params: 630112, fp16_bytes: 1260224, int8_bytes_approx: 630112, loops_1: {prefill_bytes_per_s: 9893, decode_ms_per_byte: 3.138, decode_cpu_ms_per_byte: 2.765, active_weights_per_byte: 630016}, sample: rry Committee and the seat of the season of the season of th, wall_s: 0.7134, cpu_s: 0.6252, cpu_util: 0.8764, peak_extra_mib: 5.484}
+  wall_s                           0.9229
+  cpu_s                            0.8157
+  cpu_util                         0.8839
+  peak_extra_mib                   9.539
+
+== size ==
+  dense                            {params: 630112, weight_ram_bytes: 2520448, deployed_bytes: 1.26e+06}
+  checkpoint_file_bytes            2552975
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dense": {"steps": 3018, "stage_ends": null, "ce_curve": [2.6753700583480127, 1.8486579846702145, 1.7199017324320898, 1.6615151804546977, 1.6018747265552762, 1.5594656297138758, 1.5306273211672456, 1.5027820374878538, 1.480515155681344, 1.4723428737285524], "monitor": [{"step": 301, "resid_rms": [2.384]}, {"step": 602, "resid_rms": [3.505]}, {"step": 903, "resid_rms": [4.216]}, {"step": 1204, "resid_rms": [4.71]}, {"step": 1505, "resid_rms": [4.863]}, {"step": 1806, "resid_rms": [4.864]}, {"step": 2107, "resid_rms": [4.828]}, {"step": 2408, "resid_rms": [4.706]}, {"step": 2709, "resid_rms": [4.596]}, {"step": 3010, "resid_rms": [4.51]}, {"step": 3018, "resid_rms": [4.521]}], "wall_s": 2973.789814324, "cpu_s": 2928.834928067, "cpu_util": 0.9848829644783691, "peak_extra_mib": 826.88671875, "params": 630112, "train_bytes": 12361728, "bytes_per_param": 19.618302777918846}, "wall_s": 2981.6589782769997, "cpu_s": 2933.903592045, "cpu_util": 0.9839836189920029, "peak_extra_mib": 1323.3125}, "test": {"dense": {"bpb": 2.1089679336105385, "params": 630112, "monitor": {"resid_rms": [4.526]}}, "wall_s": 4.960797693999666, "cpu_s": 4.541633814999841, "cpu_util": 0.9155047424113213, "peak_extra_mib": 59.4921875}, "infer": {"threads": 1, "dense": {"params": 630112, "fp16_bytes": 1260224, "int8_bytes_approx": 630112, "loops_1": {"prefill_bytes_per_s": 9892.948825808915, "decode_ms_per_byte": 3.138421554687909, "decode_cpu_ms_per_byte": 2.764514203125401, "active_weights_per_byte": 630016}, "sample": "rry Committee and the seat of the season of the season of th", "wall_s": 0.7134494309998445, "cpu_s": 0.6252395370001977, "cpu_util": 0.8763613927394582, "peak_extra_mib": 5.484375}, "wall_s": 0.9228748219998124, "cpu_s": 0.8157299280001098, "cpu_util": 0.8839009457777531, "peak_extra_mib": 9.5390625}, "size": {"dense": {"params": 630112, "weight_ram_bytes": 2520448, "deployed_bytes": 1260224.0}, "checkpoint_file_bytes": 2552975}}

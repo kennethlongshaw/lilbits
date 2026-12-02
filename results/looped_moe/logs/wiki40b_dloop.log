@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dloop 301 ce 2.018 {'step': 301, 'resid_rms': [1.829, 2.748, 2.785, 2.792]}
+dloop 602 ce 1.822 {'step': 602, 'resid_rms': [1.877, 2.813, 2.847, 2.851]}
+dloop 903 ce 1.723 {'step': 903, 'resid_rms': [1.947, 2.895, 2.923, 2.928]}
+dloop 1204 ce 1.680 {'step': 1204, 'resid_rms': [2.121, 3.035, 3.017, 3.034]}
+dloop 1505 ce 1.629 {'step': 1505, 'resid_rms': [2.178, 3.061, 3.032, 3.055]}
+dloop 1806 ce 1.574 {'step': 1806, 'resid_rms': [2.195, 3.057, 3.021, 3.048]}
+dloop 2107 ce 1.549 {'step': 2107, 'resid_rms': [2.212, 3.059, 3.018, 3.051]}
+dloop 2408 ce 1.543 {'step': 2408, 'resid_rms': [2.219, 3.056, 3.011, 3.048]}
+dloop 2709 ce 1.503 {'step': 2709, 'resid_rms': [2.195, 3.022, 2.977, 3.015]}
+dloop 3010 ce 1.510 {'step': 3010, 'resid_rms': [2.188, 3.011, 2.965, 3.004]}
+dloop 3018 ce 1.516 {'step': 3018, 'resid_rms': [2.19, 3.013, 2.966, 3.006]}
+
+== train ==
+  dloop                            {steps: 3018, stage_ends: [905, 1962], ce_curve: [2.6570947186099336, 1.8825190700961902, 1.755902697477626, 1.7127003832116872, 1.6464574499383717, 1.6000110584240024, 1.5701881880776034, 1.5393072279584765, 1.5169366004063045, 1.5088940945970655], monitor: [{'step': 301, 'resid_rms': [1.829, 2.748, 2.785, 2.792]}, {'step': 602, 'resid_rms': [1.877, 2.813, 2.847, 2.851]}, {'step': 903, 'resid_rms': [1.947, 2.895, 2.923, 2.928]}, {'step': 1204, 'resid_rms': [2.121, 3.035, 3.017, 3.034]}, {'step': 1505, 'resid_rms': [2.178, 3.061, 3.032, 3.055]}, {'step': 1806, 'resid_rms': [2.195, 3.057, 3.021, 3.048]}, {'step': 2107, 'resid_rms': [2.212, 3.059, 3.018, 3.051]}, {'step': 2408, 'resid_rms': [2.219, 3.056, 3.011, 3.048]}, {'step': 2709, 'resid_rms': [2.195, 3.022, 2.977, 3.015]}, {'step': 3010, 'resid_rms': [2.188, 3.011, 2.965, 3.004]}, {'step': 3018, 'resid_rms': [2.19, 3.013, 2.966, 3.006]}], wall_s: 2589, cpu_s: 2618, cpu_util: 1.011, peak_extra_mib: 860.1, params: 618816, train_bytes: 12361728, bytes_per_param: 19.98}
+  wall_s                           2594
+  cpu_s                            2623
+  cpu_util                         1.011
+  peak_extra_mib                   1356
+
+== test ==
+  dloop                            {bpb: 2.158, params: 618816, bpb_by_test_loops: {1: 2.173, 2: 2.155, 3: 2.155, 4: 2.158, 6: 2.16}, monitor_at_test_loops_max: {resid_rms: [2.207, 3.028, 2.982, 3.021, 3.021, 3.021]}, monitor: {resid_rms: [2.207, 3.028, 2.982, 3.021]}}
+  wall_s                           41.63
+  cpu_s                            37.62
+  cpu_util                         0.9037
+  peak_extra_mib                   106.7
+
+== infer ==
+  threads                          1
+  dloop                            {params: 618816, fp16_bytes: 1237632, int8_bytes_approx: 618816, loops_1: {prefill_bytes_per_s: 1.814e+04, decode_ms_per_byte: 1.547, decode_cpu_ms_per_byte: 1.372, active_weights_per_byte: 618240}, loops_2: {prefill_bytes_per_s: 1.497e+04, decode_ms_per_byte: 2.03, decode_cpu_ms_per_byte: 1.855, active_weights_per_byte: 969728}, loops_4: {prefill_bytes_per_s: 9539, decode_ms_per_byte: 3.871, decode_cpu_ms_per_byte: 3.469, active_weights_per_byte: 1672704}, sample: ws and the company and the second of the second station of t, wall_s: 1.433, cpu_s: 1.286, cpu_util: 0.8974, peak_extra_mib: 11.85}
+  wall_s                           1.583
+  cpu_s                            1.423
+  cpu_util                         0.8989
+  peak_extra_mib                   11.85
+
+== size ==
+  dloop                            {params: 618816, weight_ram_bytes: 2475264, deployed_bytes: 1.238e+06}
+  checkpoint_file_bytes            2497068
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dloop": {"steps": 3018, "stage_ends": [905, 1962], "ce_curve": [2.6570947186099336, 1.8825190700961902, 1.755902697477626, 1.7127003832116872, 1.6464574499383717, 1.6000110584240024, 1.5701881880776034, 1.5393072279584765, 1.5169366004063045, 1.5088940945970655], "monitor": [{"step": 301, "resid_rms": [1.829, 2.748, 2.785, 2.792]}, {"step": 602, "resid_rms": [1.877, 2.813, 2.847, 2.851]}, {"step": 903, "resid_rms": [1.947, 2.895, 2.923, 2.928]}, {"step": 1204, "resid_rms": [2.121, 3.035, 3.017, 3.034]}, {"step": 1505, "resid_rms": [2.178, 3.061, 3.032, 3.055]}, {"step": 1806, "resid_rms": [2.195, 3.057, 3.021, 3.048]}, {"step": 2107, "resid_rms": [2.212, 3.059, 3.018, 3.051]}, {"step": 2408, "resid_rms": [2.219, 3.056, 3.011, 3.048]}, {"step": 2709, "resid_rms": [2.195, 3.022, 2.977, 3.015]}, {"step": 3010, "resid_rms": [2.188, 3.011, 2.965, 3.004]}, {"step": 3018, "resid_rms": [2.19, 3.013, 2.966, 3.006]}], "wall_s": 2589.4311518469995, "cpu_s": 2618.1594810340002, "cpu_util": 1.011094455694066, "peak_extra_mib": 860.08984375, "params": 618816, "train_bytes": 12361728, "bytes_per_param": 19.976419484951908}, "wall_s": 2594.4999551030005, "cpu_s": 2623.04290966, "cpu_util": 1.0110013316827622, "peak_extra_mib": 1356.4765625}, "test": {"dloop": {"bpb": 2.15767569910501, "params": 618816, "bpb_by_test_loops": {"1": 2.172965956415872, "2": 2.1552613206608724, "3": 2.155187110147025, "4": 2.15767569910501, "6": 2.160176412839881}, "monitor_at_test_loops_max": {"resid_rms": [2.207, 3.028, 2.982, 3.021, 3.021, 3.021]}, "monitor": {"resid_rms": [2.207, 3.028, 2.982, 3.021]}}, "wall_s": 41.62802625099903, "cpu_s": 37.61776235900015, "cpu_util": 0.903664327781992, "peak_extra_mib": 106.71484375}, "infer": {"threads": 1, "dloop": {"params": 618816, "fp16_bytes": 1237632, "int8_bytes_approx": 618816, "loops_1": {"prefill_bytes_per_s": 18139.83245800183, "decode_ms_per_byte": 1.5472709531252349, "decode_cpu_ms_per_byte": 1.3722865390626282, "active_weights_per_byte": 618240}, "loops_2": {"prefill_bytes_per_s": 14967.075795129234, "decode_ms_per_byte": 2.0300960546961733, "decode_cpu_ms_per_byte": 1.8552571562473474, "active_weights_per_byte": 969728}, "loops_4": {"prefill_bytes_per_s": 9538.64410277835, "decode_ms_per_byte": 3.8708836406300406, "decode_cpu_ms_per_byte": 3.468917421876938, "active_weights_per_byte": 1672704}, "sample": "ws and the company and the second of the second station of t", "wall_s": 1.4325858219999645, "cpu_s": 1.2855490259998987, "cpu_util": 0.8973626614601038, "peak_extra_mib": 11.8515625}, "wall_s": 1.5831040880002547, "cpu_s": 1.4230402090001917, "cpu_util": 0.8988923847690568, "peak_extra_mib": 11.8515625}, "size": {"dloop": {"params": 618816, "weight_ram_bytes": 2475264, "deployed_bytes": 1237632.0}, "checkpoint_file_bytes": 2497068}}

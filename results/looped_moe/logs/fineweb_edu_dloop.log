@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dloop 301 ce 1.959 {'step': 301, 'resid_rms': [1.75, 2.664, 2.704, 2.712]}
+dloop 602 ce 1.788 {'step': 602, 'resid_rms': [1.875, 2.813, 2.849, 2.854]}
+dloop 903 ce 1.691 {'step': 903, 'resid_rms': [1.947, 2.89, 2.921, 2.926]}
+dloop 1204 ce 1.643 {'step': 1204, 'resid_rms': [2.153, 3.072, 3.054, 3.07]}
+dloop 1505 ce 1.601 {'step': 1505, 'resid_rms': [2.251, 3.137, 3.102, 3.127]}
+dloop 1806 ce 1.572 {'step': 1806, 'resid_rms': [2.268, 3.133, 3.089, 3.12]}
+dloop 2107 ce 1.536 {'step': 2107, 'resid_rms': [2.289, 3.138, 3.089, 3.124]}
+dloop 2408 ce 1.495 {'step': 2408, 'resid_rms': [2.288, 3.124, 3.074, 3.111]}
+dloop 2709 ce 1.476 {'step': 2709, 'resid_rms': [2.265, 3.095, 3.043, 3.083]}
+dloop 3010 ce 1.485 {'step': 3010, 'resid_rms': [2.269, 3.095, 3.043, 3.083]}
+dloop 3018 ce 1.478 {'step': 3018, 'resid_rms': [2.272, 3.097, 3.045, 3.085]}
+
+== train ==
+  dloop                            {steps: 3018, stage_ends: [905, 1962], ce_curve: [2.6012972830933987, 1.8390989766960524, 1.7173807351692174, 1.6688657127741564, 1.6239161087429008, 1.5779832399564724, 1.5356382943467048, 1.5114598191061686, 1.4895730101784994, 1.4793537938317587], monitor: [{'step': 301, 'resid_rms': [1.75, 2.664, 2.704, 2.712]}, {'step': 602, 'resid_rms': [1.875, 2.813, 2.849, 2.854]}, {'step': 903, 'resid_rms': [1.947, 2.89, 2.921, 2.926]}, {'step': 1204, 'resid_rms': [2.153, 3.072, 3.054, 3.07]}, {'step': 1505, 'resid_rms': [2.251, 3.137, 3.102, 3.127]}, {'step': 1806, 'resid_rms': [2.268, 3.133, 3.089, 3.12]}, {'step': 2107, 'resid_rms': [2.289, 3.138, 3.089, 3.124]}, {'step': 2408, 'resid_rms': [2.288, 3.124, 3.074, 3.111]}, {'step': 2709, 'resid_rms': [2.265, 3.095, 3.043, 3.083]}, {'step': 3010, 'resid_rms': [2.269, 3.095, 3.043, 3.083]}, {'step': 3018, 'resid_rms': [2.272, 3.097, 3.045, 3.085]}], wall_s: 2813, cpu_s: 2784, cpu_util: 0.9899, peak_extra_mib: 870.6, params: 618816, train_bytes: 12361728, bytes_per_param: 19.98}
+  wall_s                           2819
+  cpu_s                            2790
+  cpu_util                         0.9899
+  peak_extra_mib                   1357
+
+== test ==
+  dloop                            {bpb: 2.141, params: 618816, bpb_by_test_loops: {1: 2.155, 2: 2.138, 3: 2.139, 4: 2.141, 6: 2.144}, monitor_at_test_loops_max: {resid_rms: [2.273, 3.097, 3.045, 3.085, 3.085, 3.085]}, monitor: {resid_rms: [2.273, 3.097, 3.045, 3.085]}}
+  wall_s                           39.84
+  cpu_s                            38.17
+  cpu_util                         0.958
+  peak_extra_mib                   112.5
+
+== infer ==
+  threads                          1
+  dloop                            {params: 618816, fp16_bytes: 1237632, int8_bytes_approx: 618816, loops_1: {prefill_bytes_per_s: 1.816e+04, decode_ms_per_byte: 1.501, decode_cpu_ms_per_byte: 1.448, active_weights_per_byte: 618240}, loops_2: {prefill_bytes_per_s: 1.392e+04, decode_ms_per_byte: 1.978, decode_cpu_ms_per_byte: 1.914, active_weights_per_byte: 969728}, loops_4: {prefill_bytes_per_s: 9210, decode_ms_per_byte: 3.635, decode_cpu_ms_per_byte: 3.608, active_weights_per_byte: 1672704}, sample:  Constitution of the State of States and States and States a, wall_s: 1.37, cpu_s: 1.342, cpu_util: 0.9797, peak_extra_mib: 11.91}
+  wall_s                           1.524
+  cpu_s                            1.483
+  cpu_util                         0.9733
+  peak_extra_mib                   11.91
+
+== size ==
+  dloop                            {params: 618816, weight_ram_bytes: 2475264, deployed_bytes: 1.238e+06}
+  checkpoint_file_bytes            2497068
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dloop": {"steps": 3018, "stage_ends": [905, 1962], "ce_curve": [2.6012972830933987, 1.8390989766960524, 1.7173807351692174, 1.6688657127741564, 1.6239161087429008, 1.5779832399564724, 1.5356382943467048, 1.5114598191061686, 1.4895730101784994, 1.4793537938317587], "monitor": [{"step": 301, "resid_rms": [1.75, 2.664, 2.704, 2.712]}, {"step": 602, "resid_rms": [1.875, 2.813, 2.849, 2.854]}, {"step": 903, "resid_rms": [1.947, 2.89, 2.921, 2.926]}, {"step": 1204, "resid_rms": [2.153, 3.072, 3.054, 3.07]}, {"step": 1505, "resid_rms": [2.251, 3.137, 3.102, 3.127]}, {"step": 1806, "resid_rms": [2.268, 3.133, 3.089, 3.12]}, {"step": 2107, "resid_rms": [2.289, 3.138, 3.089, 3.124]}, {"step": 2408, "resid_rms": [2.288, 3.124, 3.074, 3.111]}, {"step": 2709, "resid_rms": [2.265, 3.095, 3.043, 3.083]}, {"step": 3010, "resid_rms": [2.269, 3.095, 3.043, 3.083]}, {"step": 3018, "resid_rms": [2.272, 3.097, 3.045, 3.085]}], "wall_s": 2812.8374113230007, "cpu_s": 2784.423086563, "cpu_util": 0.9898983408548182, "peak_extra_mib": 870.5546875, "params": 618816, "train_bytes": 12361728, "bytes_per_param": 19.976419484951908}, "wall_s": 2818.9058787559998, "cpu_s": 2790.337601284, "cpu_util": 0.9898654730946153, "peak_extra_mib": 1356.57421875}, "test": {"dloop": {"bpb": 2.1414066777791723, "params": 618816, "bpb_by_test_loops": {"1": 2.154741320367073, "2": 2.138017824137415, "3": 2.1385981473460043, "4": 2.1414066777791723, "6": 2.144053060819324}, "monitor_at_test_loops_max": {"resid_rms": [2.273, 3.097, 3.045, 3.085, 3.085, 3.085]}, "monitor": {"resid_rms": [2.273, 3.097, 3.045, 3.085]}}, "wall_s": 39.843046039999535, "cpu_s": 38.16916434099994, "cpu_util": 0.9579881092093426, "peak_extra_mib": 112.546875}, "infer": {"threads": 1, "dloop": {"params": 618816, "fp16_bytes": 1237632, "int8_bytes_approx": 618816, "loops_1": {"prefill_bytes_per_s": 18156.638096897437, "decode_ms_per_byte": 1.5011877500015203, "decode_cpu_ms_per_byte": 1.4479034531262869, "active_weights_per_byte": 618240}, "loops_2": {"prefill_bytes_per_s": 13924.38807057651, "decode_ms_per_byte": 1.9781796249986883, "decode_cpu_ms_per_byte": 1.9139132031256167, "active_weights_per_byte": 969728}, "loops_4": {"prefill_bytes_per_s": 9209.574424781715, "decode_ms_per_byte": 3.6347354218762007, "decode_cpu_ms_per_byte": 3.6083861171860576, "active_weights_per_byte": 1672704}, "sample": " Constitution of the State of States and States and States a", "wall_s": 1.3697445679999873, "cpu_s": 1.3418900679998842, "cpu_util": 0.9796644566798506, "peak_extra_mib": 11.90625}, "wall_s": 1.523553637999612, "cpu_s": 1.482843713999955, "cpu_util": 0.973279625354636, "peak_extra_mib": 11.90625}, "size": {"dloop": {"params": 618816, "weight_ram_bytes": 2475264, "deployed_bytes": 1237632.0}, "checkpoint_file_bytes": 2497068}}

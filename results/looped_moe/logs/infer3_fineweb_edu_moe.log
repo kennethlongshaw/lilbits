@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  moe                              {params: 583520, fp16_bytes: 1167040, int8_bytes_approx: 583520, loops_1: {prefill_bytes_per_s: 1.381e+04, decode_ms_per_byte: 3.352, decode_cpu_ms_per_byte: 3.588, active_weights_per_byte: 509504}, sample:  and States and States and States and States and States and , wall_s: 0.694, cpu_s: 0.7426, cpu_util: 1.07, peak_extra_mib: 17.38}
+  wall_s                           0.8628
+  cpu_s                            0.9115
+  cpu_util                         1.056
+  peak_extra_mib                   28.5
+
+== size ==
+  moe                              {params: 583520, weight_ram_bytes: 2334104, deployed_bytes: 1.167e+06}
+  checkpoint_file_bytes            2362227
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "moe": {"params": 583520, "fp16_bytes": 1167040, "int8_bytes_approx": 583520, "loops_1": {"prefill_bytes_per_s": 13811.968766932063, "decode_ms_per_byte": 3.3524538593709963, "decode_cpu_ms_per_byte": 3.587870812500001, "active_weights_per_byte": 509504}, "sample": " and States and States and States and States and States and ", "wall_s": 0.6940454330006105, "cpu_s": 0.7426004529999997, "cpu_util": 1.0699594258397007, "peak_extra_mib": 17.375}, "wall_s": 0.86283586799982, "cpu_s": 0.9114572060000001, "cpu_util": 1.056350622179038, "peak_extra_mib": 28.49609375}, "size": {"moe": {"params": 583520, "weight_ram_bytes": 2334104, "deployed_bytes": 1167040.0}, "checkpoint_file_bytes": 2362227}}

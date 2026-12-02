@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  lmoe                             {params: 610752, fp16_bytes: 1221504, int8_bytes_approx: 610752, loops_1: {prefill_bytes_per_s: 1.6e+04, decode_ms_per_byte: 2.407, decode_cpu_ms_per_byte: 2.569, active_weights_per_byte: 388608}, loops_2: {prefill_bytes_per_s: 1.377e+04, decode_ms_per_byte: 3.412, decode_cpu_ms_per_byte: 3.657, active_weights_per_byte: 510464}, loops_4: {prefill_bytes_per_s: 7289, decode_ms_per_byte: 6.558, decode_cpu_ms_per_byte: 6.935, active_weights_per_byte: 754176}, sample: rsey and the first continued to the season of the season of , wall_s: 2.187, cpu_s: 2.327, cpu_util: 1.064, peak_extra_mib: 18.62}
+  wall_s                           2.42
+  cpu_s                            2.559
+  cpu_util                         1.057
+  peak_extra_mib                   39.26
+
+== size ==
+  lmoe                             {params: 610752, weight_ram_bytes: 2443136, deployed_bytes: 1.222e+06}
+  checkpoint_file_bytes            2465827
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "lmoe": {"params": 610752, "fp16_bytes": 1221504, "int8_bytes_approx": 610752, "loops_1": {"prefill_bytes_per_s": 16001.75069136519, "decode_ms_per_byte": 2.4067404296914674, "decode_cpu_ms_per_byte": 2.569244828125001, "active_weights_per_byte": 388608}, "loops_2": {"prefill_bytes_per_s": 13765.882453945194, "decode_ms_per_byte": 3.412304062500482, "decode_cpu_ms_per_byte": 3.6568170937500004, "active_weights_per_byte": 510464}, "loops_4": {"prefill_bytes_per_s": 7288.752174139395, "decode_ms_per_byte": 6.557903093749928, "decode_cpu_ms_per_byte": 6.935426914062497, "active_weights_per_byte": 754176}, "sample": "rsey and the first continued to the season of the season of ", "wall_s": 2.18673758299974, "cpu_s": 2.326507353, "cpu_util": 1.0639170292251188, "peak_extra_mib": 18.625}, "wall_s": 2.420405265000227, "cpu_s": 2.558905175, "cpu_util": 1.0572217851293428, "peak_extra_mib": 39.2578125}, "size": {"lmoe": {"params": 610752, "weight_ram_bytes": 2443136, "deployed_bytes": 1221504.0}, "checkpoint_file_bytes": 2465827}}

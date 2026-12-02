@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  dloop                            {params: 618816, fp16_bytes: 1237632, int8_bytes_approx: 618816, loops_1: {prefill_bytes_per_s: 1.305e+04, decode_ms_per_byte: 2.338, decode_cpu_ms_per_byte: 2.498, active_weights_per_byte: 618240}, loops_2: {prefill_bytes_per_s: 1.189e+04, decode_ms_per_byte: 3.054, decode_cpu_ms_per_byte: 3.306, active_weights_per_byte: 969728}, loops_4: {prefill_bytes_per_s: 7653, decode_ms_per_byte: 4.915, decode_cpu_ms_per_byte: 5.254, active_weights_per_byte: 1672704}, sample: ws and the company and the second of the second station of t, wall_s: 1.864, cpu_s: 2.006, cpu_util: 1.076, peak_extra_mib: 23.1}
+  wall_s                           2.103
+  cpu_s                            2.244
+  cpu_util                         1.067
+  peak_extra_mib                   43.8
+
+== size ==
+  dloop                            {params: 618816, weight_ram_bytes: 2475264, deployed_bytes: 1.238e+06}
+  checkpoint_file_bytes            2497068
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "dloop": {"params": 618816, "fp16_bytes": 1237632, "int8_bytes_approx": 618816, "loops_1": {"prefill_bytes_per_s": 13053.518917624795, "decode_ms_per_byte": 2.3384154218817343, "decode_cpu_ms_per_byte": 2.4978838828124994, "active_weights_per_byte": 618240}, "loops_2": {"prefill_bytes_per_s": 11890.386060866102, "decode_ms_per_byte": 3.0542420156223216, "decode_cpu_ms_per_byte": 3.3062978984374976, "active_weights_per_byte": 969728}, "loops_4": {"prefill_bytes_per_s": 7652.654158692588, "decode_ms_per_byte": 4.914681804685017, "decode_cpu_ms_per_byte": 5.253780515625, "active_weights_per_byte": 1672704}, "sample": "ws and the company and the second of the second station of t", "wall_s": 1.8640546090000498, "cpu_s": 2.00592172, "cpu_util": 1.0761067354545224, "peak_extra_mib": 23.09765625}, "wall_s": 2.103427217999524, "cpu_s": 2.244345123, "cpu_util": 1.0669944288039102, "peak_extra_mib": 43.796875}, "size": {"dloop": {"params": 618816, "weight_ram_bytes": 2475264, "deployed_bytes": 1237632.0}, "checkpoint_file_bytes": 2497068}}

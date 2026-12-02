@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dense 301 ce 1.936 {'step': 301, 'resid_rms': [2.516]}
+dense 602 ce 1.753 {'step': 602, 'resid_rms': [3.514]}
+dense 903 ce 1.651 {'step': 903, 'resid_rms': [4.294]}
+dense 1204 ce 1.612 {'step': 1204, 'resid_rms': [4.847]}
+dense 1505 ce 1.549 {'step': 1505, 'resid_rms': [5.137]}
+dense 1806 ce 1.523 {'step': 1806, 'resid_rms': [5.098]}
+dense 2107 ce 1.474 {'step': 2107, 'resid_rms': [5.007]}
+dense 2408 ce 1.468 {'step': 2408, 'resid_rms': [4.945]}
+dense 2709 ce 1.451 {'step': 2709, 'resid_rms': [4.789]}
+dense 3010 ce 1.418 {'step': 3010, 'resid_rms': [4.697]}
+dense 3018 ce 1.423 {'step': 3018, 'resid_rms': [4.692]}
+
+== train ==
+  dense                            {steps: 3018, stage_ends: None, ce_curve: [2.614375795636858, 1.816970279842516, 1.6908452289049016, 1.6291492191264003, 1.5685441557355102, 1.5352278278515585, 1.4998270522716433, 1.474798716976001, 1.4545005690615835, 1.437259224958198], monitor: [{'step': 301, 'resid_rms': [2.516]}, {'step': 602, 'resid_rms': [3.514]}, {'step': 903, 'resid_rms': [4.294]}, {'step': 1204, 'resid_rms': [4.847]}, {'step': 1505, 'resid_rms': [5.137]}, {'step': 1806, 'resid_rms': [5.098]}, {'step': 2107, 'resid_rms': [5.007]}, {'step': 2408, 'resid_rms': [4.945]}, {'step': 2709, 'resid_rms': [4.789]}, {'step': 3010, 'resid_rms': [4.697]}, {'step': 3018, 'resid_rms': [4.692]}], wall_s: 3248, cpu_s: 3223, cpu_util: 0.9926, peak_extra_mib: 816.7, params: 630112, train_bytes: 12361728, bytes_per_param: 19.62}
+  wall_s                           3256
+  cpu_s                            3229
+  cpu_util                         0.9918
+  peak_extra_mib                   1303
+
+== test ==
+  dense                            {bpb: 2.084, params: 630112, monitor: {resid_rms: [4.626]}}
+  wall_s                           5.171
+  cpu_s                            5.252
+  cpu_util                         1.016
+  peak_extra_mib                   59.63
+
+== infer ==
+  threads                          1
+  dense                            {params: 630112, fp16_bytes: 1260224, int8_bytes_approx: 630112, loops_1: {prefill_bytes_per_s: 7513, decode_ms_per_byte: 2.748, decode_cpu_ms_per_byte: 2.898, active_weights_per_byte: 630016}, sample:  and States and States and States and States and American Co, wall_s: 0.6485, cpu_s: 0.6871, cpu_util: 1.06, peak_extra_mib: 5.449}
+  wall_s                           0.8376
+  cpu_s                            0.8717
+  cpu_util                         1.041
+  peak_extra_mib                   9.543
+
+== size ==
+  dense                            {params: 630112, weight_ram_bytes: 2520448, deployed_bytes: 1.26e+06}
+  checkpoint_file_bytes            2552975
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dense": {"steps": 3018, "stage_ends": null, "ce_curve": [2.614375795636858, 1.816970279842516, 1.6908452289049016, 1.6291492191264003, 1.5685441557355102, 1.5352278278515585, 1.4998270522716433, 1.474798716976001, 1.4545005690615835, 1.437259224958198], "monitor": [{"step": 301, "resid_rms": [2.516]}, {"step": 602, "resid_rms": [3.514]}, {"step": 903, "resid_rms": [4.294]}, {"step": 1204, "resid_rms": [4.847]}, {"step": 1505, "resid_rms": [5.137]}, {"step": 1806, "resid_rms": [5.098]}, {"step": 2107, "resid_rms": [5.007]}, {"step": 2408, "resid_rms": [4.945]}, {"step": 2709, "resid_rms": [4.789]}, {"step": 3010, "resid_rms": [4.697]}, {"step": 3018, "resid_rms": [4.692]}], "wall_s": 3247.616417758, "cpu_s": 3223.498548821, "cpu_util": 0.9925736707065763, "peak_extra_mib": 816.6875, "params": 630112, "train_bytes": 12361728, "bytes_per_param": 19.618302777918846}, "wall_s": 3255.5077889100003, "cpu_s": 3228.651945347, "cpu_util": 0.9917506437384406, "peak_extra_mib": 1302.74609375}, "test": {"dense": {"bpb": 2.0843606344272567, "params": 630112, "monitor": {"resid_rms": [4.626]}}, "wall_s": 5.171118735999698, "cpu_s": 5.252341612999771, "cpu_util": 1.0157070222415558, "peak_extra_mib": 59.6328125}, "infer": {"threads": 1, "dense": {"params": 630112, "fp16_bytes": 1260224, "int8_bytes_approx": 630112, "loops_1": {"prefill_bytes_per_s": 7513.305557851325, "decode_ms_per_byte": 2.748286570309233, "decode_cpu_ms_per_byte": 2.8977986171874193, "active_weights_per_byte": 630016}, "sample": " and States and States and States and States and American Co", "wall_s": 0.6484997950001343, "cpu_s": 0.6871270159999767, "cpu_util": 1.0595639679420938, "peak_extra_mib": 5.44921875}, "wall_s": 0.8376353690000542, "cpu_s": 0.8716826609997952, "cpu_util": 1.0406469130361409, "peak_extra_mib": 9.54296875}, "size": {"dense": {"params": 630112, "weight_ram_bytes": 2520448, "deployed_bytes": 1260224.0}, "checkpoint_file_bytes": 2552975}}
