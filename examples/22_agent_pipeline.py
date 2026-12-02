@@ -49,7 +49,7 @@ SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
          "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5}}
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
 # the 10M model trains at ~1.5 MB/s on an RTX 4090 vs ~0.2 MB/s in fp32 eager with 8 KB steps
-FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 32768}  # 8 x 32 KB micro-batches
+FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 65536}  # 4 x 64 KB micro-batches (peak 6.5 GB eager, `tune mem`)
 S1 = {"bytes_per_param": 100, "prose_frac": 0.2, "prose_per_task_level": 1500, "lr": 3e-3, "wd": 0.01,
       "bytes_per_step": 8192, "windows": (128, 256, 512, 1024), "seed": 0}  # fmt: skip
 # stage 2: the same data, long and variable windows, continued from stage 1 at a lower peak lr
@@ -135,8 +135,10 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                     rows.append(data[ix + torch.arange(L + 1, device=dev)])
             x = torch.cat(rows).long()
             for grp in opt.param_groups:
-                grp["lr"] = ex20.fl.lr_at(step - 1, steps, hp["lr"])
-            k = max(1, len(x) * L // hp.get("micro_bytes", len(x) * L))  # gradient accumulation over k micro-batches
+                grp["lr"] = hp["lr_fn"](step - 1, steps) if "lr_fn" in hp else ex20.fl.lr_at(step - 1, steps, hp["lr"])
+            mb = hp.get("micro_bytes", len(x) * L)
+            mb = mb.get(L, min(mb.values())) if isinstance(mb, dict) else mb  # per window length (from `tune mem`)
+            k = max(1, len(x) * L // mb)  # gradient accumulation over k micro-batches
             if k > 1:  # mix prose and wiki rows across micro-batches
                 x = x[torch.randperm(len(x), device=dev, generator=g)]
             opt.zero_grad(set_to_none=True)
@@ -148,6 +150,8 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             losses.append(loss.detach())
+            if not math.isfinite(float(loss)) and hp.get("stop_on_nan"):
+                break
             if step % log_every == 0 or step == steps:
                 row = {"step": step, "train_bpb": torch.stack(losses).mean().item() / math.log(2),
                        "s": time.perf_counter() - t0}  # fmt: skip
@@ -214,6 +218,63 @@ def cmd_testbpb(a) -> None:
                 cnt += x[:, 1:].numel()
         print(f"{path}: WikiText-103 test, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb",
               flush=True)  # fmt: skip
+
+
+def cmd_tune(a) -> None:
+    """Two short probes for the --fast stage 1 on --size (like Lightning's Tuner, in this loop):
+    mem  for each stage 1 window length, the peak GPU memory of one eager bf16 training micro-batch at 16-512 KB
+         (eager is an upper bound for the compiled step); prints the largest that keeps the peak under --budget GB
+    lr   learning-rate range test (Smith): --steps steps with lr rising exponentially from 1e-5 to 1e-1, loss per
+         step; suggests the lr of steepest loss descent and the lr at minimum loss / 10"""
+    dev = ex20.device()
+    cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS, **SIZES[a.size]}
+    torch.manual_seed(S1["seed"])
+    model = ex20.build(cfg).to(dev)
+    d = stage_data(dev)
+    torch.cuda.set_per_process_memory_fraction(0.75)
+    if a.what == "mem":
+        best = {}
+        for L in S1["windows"]:
+            for kb in (16, 32, 64, 128, 256, 512):
+                B = kb * 1024 // L
+                ix = torch.randint(0, len(d["wiki"]) - L - 1, (B, 1), device=dev)
+                x = d["wiki"][ix + torch.arange(L + 1, device=dev)].long()
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
+                try:
+                    with torch.autocast("cuda", dtype=torch.bfloat16):
+                        loss = ex20.fl.loss_fn(model, x)[0]
+                    loss.backward()
+                    torch.cuda.synchronize()
+                    peak = torch.cuda.max_memory_allocated() / 2**30
+                except torch.OutOfMemoryError:
+                    peak = float("inf")
+                model.zero_grad(set_to_none=True)
+                print(f"window {L}: {kb} KB micro-batch ({B} rows) peak {peak:.1f} GB", flush=True)
+                if peak <= a.budget:
+                    best[L] = kb * 1024
+                else:
+                    break
+        print(json.dumps({"micro_bytes": best}), flush=True)
+        return
+    lo, hi, n = 1e-5, 1e-1, a.steps
+    hp = {**S1, **FAST, "lr_fn": lambda i, _: lo * (hi / lo) ** (i / max(1, n - 1)), "stop_on_nan": True}
+    if a.micro_kb:
+        hp["micro_bytes"] = a.micro_kb * 1024
+    rec = lm_stage(model, hp, d, n, 1)
+    lrs = [hp["lr_fn"](r["step"] - 1, n) for r in rec["log"]]
+    ls = [r["train_bpb"] for r in rec["log"]]
+    sm, e = [], None
+    for v in ls:  # exponential smoothing, as Lightning's lr_find
+        e = v if e is None else 0.95 * e + 0.05 * v
+        sm.append(e)
+    ok = [i for i, v in enumerate(sm) if math.isfinite(v)]
+    i_min = min(ok, key=lambda i: sm[i])
+    grads = [(sm[i + 1] - sm[i - 1]) / (math.log(lrs[i + 1]) - math.log(lrs[i - 1])) for i in ok[1:-1] if i < i_min]
+    i_steep = ok[1:][min(range(len(grads)), key=lambda j: grads[j])] if grads else i_min
+    out = {"lr_steepest": lrs[i_steep], "lr_min_loss": lrs[i_min], "lr_min_over_10": lrs[i_min] / 10,
+           "curve": [(round(lr, 7), round(v, 4)) for lr, v in zip(lrs, sm, strict=True)][:: max(1, n // 40)]}
+    print(json.dumps(out), flush=True)
 
 
 def cmd_midtrain(a) -> dict:
@@ -305,6 +366,8 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             losses.append(loss.detach())
+            if not math.isfinite(float(loss)) and hp.get("stop_on_nan"):
+                break
             if top:
                 if lv >= k:
                     ema = loss.item() if ema is None else 0.98 * ema + 0.02 * loss.item()
@@ -843,6 +906,12 @@ def main() -> None:
     m.add_argument("--log-every", type=int, default=250)
     m.add_argument("--fast", action="store_true", help="bf16 + torch.compile + 256 KB steps")
     m.add_argument("--mbytes", type=float, default=0, help="with --fast: training bytes in MB (default: as stage 2)")
+    tu = sub.add_parser("tune", help="memory probe (mem) or lr range test (lr) for --fast stage 1")
+    tu.add_argument("what", choices=("mem", "lr"))
+    tu.add_argument("--size", choices=sorted(SIZES), default="10m")
+    tu.add_argument("--budget", type=float, default=14.0, help="mem: peak GB allowed (eager; compiled uses less)")
+    tu.add_argument("--steps", type=int, default=300)
+    tu.add_argument("--micro-kb", type=int, default=0)
     tb = sub.add_parser("testbpb", help="bpb on the whole WikiText-103 test split")
     tb.add_argument("ckpts", nargs="+")
     tb.add_argument("--window", type=int, default=4096)
@@ -910,7 +979,7 @@ def main() -> None:
         return
     cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
             "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow,
-            "perturb": cmd_perturb, "widen": cmd_widen, "testbpb": cmd_testbpb}  # fmt: skip
+            "perturb": cmd_perturb, "widen": cmd_widen, "testbpb": cmd_testbpb, "tune": cmd_tune}  # fmt: skip
     cmds[a.cmd](a)
 
 
