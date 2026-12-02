@@ -90,9 +90,10 @@ Decode was timed on 1 thread, interleaved, over 20 rounds. This VM is noisy, so 
 re-read never skipped 2.98 ms / byte, always skipped 2.71, always-on re-read 2.63, hybrid without re-read (d 96)
 2.04.
 
-- With the usage penalty alone, the gate learns on its own to open where an answer starts. On lookup it opens on
-  1 of the 3 answer bytes, and on count on 1 of 2. It opens on under 2% of Shakespeare text and on 1 to 2% of
-  the other tasks' answers.
+- With the usage penalty alone, the gate learns on its own to open inside answers. It opens in the first block,
+  and on the answer bytes after the first one: on lookup it opens for the second digit and the newline. It stays
+  shut in the second block (seed 0, checked byte by byte). It opens on under 2% of Shakespeare text and on 1 to 2%
+  of the other tasks' answers.
 - The task target closes the gate on prompts and on argmax / sort / path. It does not teach the gate to tell
   lookup answers from count answers: after the mixed stage both open about equally (10 to 35% vs 14 to 25%).
   Per-task SFT then sets the gate fully open (lookup) or fully shut (count), because each task's SFT trains
