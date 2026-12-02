@@ -17,8 +17,8 @@ def metrics(path: Path) -> dict | None:
 
 
 rows = {}
-for log in sorted((HERE / "logs").glob("*.log")):
-    if log.name.startswith("infer_"):
+for log in sorted((HERE / "logs").glob("*.log")) + sorted((HERE / "logs" / "seed1").glob("*.log")):
+    if log.name.startswith("infer"):
         continue
     corpus, _, model = log.stem.partition("_edu_") if "fineweb_edu" in log.stem else log.stem.partition("_")
     corpus = "fineweb_edu" if "fineweb_edu" in log.stem else corpus
@@ -26,12 +26,24 @@ for log in sorted((HERE / "logs").glob("*.log")):
     if m is None:
         continue
     name = next(iter(m["test"].keys() - {"wall_s", "cpu_s", "cpu_util", "peak_extra_mib"}))
-    inf = metrics(HERE / "logs" / f"infer_{log.stem}.log") or m
+    seed1 = log.parent.name == "seed1"
+    reps = [] if seed1 else [metrics(HERE / "logs" / f"infer{i}_{log.stem}.log") for i in (1, 2, 3)]
+    reps = [r["infer"][name] for r in reps if r]
+    inf = dict(m["infer"][name])
+    if reps:  # quiet-machine re-runs: median decode / prefill over the repeats
+        for k in [k for k in inf if k.startswith("loops_")]:
+            inf[k] = {
+                f: sorted(r[k][f] for r in reps)[len(reps) // 2] if isinstance(inf[k][f], float) else inf[k][f]
+                for f in inf[k]
+            }
+    inf["quiet_reps"] = len(reps)
+    if seed1:
+        model += "_seed1"
     rows[f"{corpus}/{model}"] = {
         "train": {k: v for k, v in m["train"][name].items() if k != "monitor"},
         "monitor": m["train"][name]["monitor"],
         "test": m["test"][name],
-        "infer": inf["infer"][name],
+        "infer": inf,
         "train_wall_s": m["train"][name]["wall_s"],
     }
 (HERE / "results.json").write_text(json.dumps(rows, indent=1, default=float))
@@ -47,7 +59,7 @@ for key, r in rows.items():
     bl = t.get("bpb_by_test_loops")
     loops = " / ".join(f"{bl[str(n)]:.3f}" for n in (1, 2, 4, 6)) if bl else "-"
     dec = " / ".join(f"{inf[k]['decode_ms_per_byte']:.2f}" for k in ("loops_1", "loops_2", "loops_4") if k in inf)
-    act = [inf[k]["active_weights_per_byte"] for k in ("loops_4", "loops_1") if k in inf][0]
+    act = next(inf[k]["active_weights_per_byte"] for k in ("loops_4", "loops_1") if k in inf)
     mon = t["monitor"]
     ov = ", ".join(f"{v:.2f}" for v in mon.get("routing_overlap", [])[:2]) or "-"
     rr = ", ".join(f"{v:.2f}" for v in mon["resid_rms"])

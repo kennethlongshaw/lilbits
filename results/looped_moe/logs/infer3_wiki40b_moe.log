@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  moe                              {params: 583520, fp16_bytes: 1167040, int8_bytes_approx: 583520, loops_1: {prefill_bytes_per_s: 1.293e+04, decode_ms_per_byte: 3.672, decode_cpu_ms_per_byte: 3.928, active_weights_per_byte: 509504}, sample: rsey and the Commission of the Commission of the Commission , wall_s: 0.7884, cpu_s: 0.8453, cpu_util: 1.072, peak_extra_mib: 17.38}
+  wall_s                           1.014
+  cpu_s                            1.071
+  cpu_util                         1.056
+  peak_extra_mib                   38.02
+
+== size ==
+  moe                              {params: 583520, weight_ram_bytes: 2334104, deployed_bytes: 1.167e+06}
+  checkpoint_file_bytes            2362227
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "moe": {"params": 583520, "fp16_bytes": 1167040, "int8_bytes_approx": 583520, "loops_1": {"prefill_bytes_per_s": 12934.133430626429, "decode_ms_per_byte": 3.6717614062453663, "decode_cpu_ms_per_byte": 3.9283641953125024, "active_weights_per_byte": 509504}, "sample": "rsey and the Commission of the Commission of the Commission ", "wall_s": 0.7884328890004326, "cpu_s": 0.8452805699999999, "cpu_util": 1.0721021177485863, "peak_extra_mib": 17.37890625}, "wall_s": 1.0139484530000118, "cpu_s": 1.0707257670000003, "cpu_util": 1.0559962528982603, "peak_extra_mib": 38.015625}, "size": {"moe": {"params": 583520, "weight_ram_bytes": 2334104, "deployed_bytes": 1167040.0}, "checkpoint_file_bytes": 2362227}}

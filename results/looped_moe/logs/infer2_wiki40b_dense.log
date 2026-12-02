@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  dense                            {params: 630112, fp16_bytes: 1260224, int8_bytes_approx: 630112, loops_1: {prefill_bytes_per_s: 1.438e+04, decode_ms_per_byte: 2.819, decode_cpu_ms_per_byte: 2.978, active_weights_per_byte: 630016}, sample: rry Committee and the seat of the season of the season of th, wall_s: 0.6226, cpu_s: 0.6615, cpu_util: 1.063, peak_extra_mib: 14.54}
+  wall_s                           0.8327
+  cpu_s                            0.8666
+  cpu_util                         1.041
+  peak_extra_mib                   35.23
+
+== size ==
+  dense                            {params: 630112, weight_ram_bytes: 2520448, deployed_bytes: 1.26e+06}
+  checkpoint_file_bytes            2552975
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "dense": {"params": 630112, "fp16_bytes": 1260224, "int8_bytes_approx": 630112, "loops_1": {"prefill_bytes_per_s": 14383.832572090792, "decode_ms_per_byte": 2.8193908593792116, "decode_cpu_ms_per_byte": 2.9777047265624987, "active_weights_per_byte": 630016}, "sample": "rry Committee and the seat of the season of the season of th", "wall_s": 0.6225660119998793, "cpu_s": 0.6614849379999996, "cpu_util": 1.0625137338851833, "peak_extra_mib": 14.5390625}, "wall_s": 0.8326903520000997, "cpu_s": 0.866635386, "cpu_util": 1.0407654945423173, "peak_extra_mib": 35.234375}, "size": {"dense": {"params": 630112, "weight_ram_bytes": 2520448, "deployed_bytes": 1260224.0}, "checkpoint_file_bytes": 2552975}}
