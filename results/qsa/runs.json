@@ -1,0 +1,788 @@
+{
+ "flag": {
+  "train": {
+   "steps": 2503,
+   "dense_steps": null,
+   "final_ce": 1.449422378540039,
+   "ce_curve": [
+    2.7760748138427735,
+    1.794172441482544,
+    1.6812026391029358,
+    1.6117201194763184,
+    1.5736724109649658,
+    1.5475760254859925,
+    1.50855380153656,
+    1.4781786479949952,
+    1.459619490623474,
+    1.4504528331756592
+   ],
+   "wall_s": 2980.196332911,
+   "cpu_s": 1935.645289849,
+   "cpu_util": 0.6495026077554756,
+   "peak_extra_mib": 645.97265625,
+   "params": 512480,
+   "train_bytes": 10252288,
+   "bytes_per_param": 20.005245082734938,
+   "epochs": 0.1025233485317028
+  },
+  "test": {
+   "params": 512480,
+   "bpb": 2.1127771934678723
+  },
+  "infer": [
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.4643686640620786,
+     "decode_cpu_ms_per_byte": 3.7689327812499998,
+     "growing_cache_bytes_fp16": 0
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.399287234373105,
+     "decode_cpu_ms_per_byte": 3.675835078124998,
+     "growing_cache_bytes_fp16": 0
+    },
+    "fixed_state_bytes": 36864,
+    "cache_bytes_per_context_byte_fp16": 0.0,
+    "wall_s": 2.6420248179992996,
+    "cpu_s": 2.8750705369999996,
+    "cpu_util": 1.0882072406788277,
+    "peak_extra_mib": 57.6640625
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.55370026953139,
+     "decode_cpu_ms_per_byte": 3.862620390625,
+     "growing_cache_bytes_fp16": 0
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.718358152340784,
+     "decode_cpu_ms_per_byte": 3.993703292968751,
+     "growing_cache_bytes_fp16": 0
+    },
+    "fixed_state_bytes": 36864,
+    "cache_bytes_per_context_byte_fp16": 0.0,
+    "wall_s": 2.7969047839997074,
+    "cpu_s": 3.0437744490000003,
+    "cpu_util": 1.0882653089989205,
+    "peak_extra_mib": 59.3984375
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.379210406247779,
+     "decode_cpu_ms_per_byte": 3.6625347734375002,
+     "growing_cache_bytes_fp16": 0
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.5359280546849448,
+     "decode_cpu_ms_per_byte": 3.8212643515624993,
+     "growing_cache_bytes_fp16": 0
+    },
+    "fixed_state_bytes": 36864,
+    "cache_bytes_per_context_byte_fp16": 0.0,
+    "wall_s": 2.645171561999632,
+    "cpu_s": 2.8761613180000003,
+    "cpu_util": 1.0873250564608936,
+    "peak_extra_mib": 62.05859375
+   }
+  ]
+ },
+ "q_dense": {
+  "train": {
+   "steps": 2449,
+   "dense_steps": null,
+   "attended": 256.5,
+   "final_ce": 1.4429487488308892,
+   "ce_curve": [
+    2.7169055274275484,
+    1.8018468564651051,
+    1.6860758676880696,
+    1.6148575339160982,
+    1.5737005633408907,
+    1.5435143977892203,
+    1.5042767485634225,
+    1.4751296033624743,
+    1.4556097466437543,
+    1.4419337813971473
+   ],
+   "wall_s": 3103.9264424460002,
+   "cpu_s": 2015.70732619,
+   "cpu_util": 0.6494056362371634,
+   "peak_extra_mib": 660.4921875,
+   "params": 501552,
+   "train_bytes": 10031104,
+   "bytes_per_param": 20.00012760391744,
+   "epochs": 0.10031149842354779
+  },
+  "test": {
+   "params": 501552,
+   "bpb": 2.1038925589753843
+  },
+  "infer": [
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 4.02542758202884,
+     "decode_cpu_ms_per_byte": 4.295063171875,
+     "attended_keys_per_step": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 147456
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.3649033750009494,
+     "decode_cpu_ms_per_byte": 3.7033454257812473,
+     "attended_keys_per_step": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 835584
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 192.0,
+    "wall_s": 5.045904489999884,
+    "cpu_s": 5.4834960729999995,
+    "cpu_util": 1.0867221295740628,
+    "peak_extra_mib": 853.58203125
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.3992849179682594,
+     "decode_cpu_ms_per_byte": 3.6216962656250002,
+     "attended_keys_per_step": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 147456
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.482352093751473,
+     "decode_cpu_ms_per_byte": 3.795036511718749,
+     "attended_keys_per_step": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 835584
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 192.0,
+    "wall_s": 4.851058533000469,
+    "cpu_s": 5.279069157,
+    "cpu_util": 1.0882303565475222,
+    "peak_extra_mib": 854.00390625
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.5969994882840695,
+     "decode_cpu_ms_per_byte": 3.822172335937497,
+     "attended_keys_per_step": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 147456
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.6419116132826446,
+     "decode_cpu_ms_per_byte": 3.905224062499997,
+     "attended_keys_per_step": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 835584
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 192.0,
+    "wall_s": 4.969553249000455,
+    "cpu_s": 5.431633048999999,
+    "cpu_util": 1.0929821609402182,
+    "peak_extra_mib": 853.58203125
+   }
+  ]
+ },
+ "q_msa": {
+  "train": {
+   "steps": 2449,
+   "dense_steps": 490,
+   "attended": 53.5,
+   "index_kl": 0.659174382686615,
+   "final_ce": 1.452314931838239,
+   "ce_curve": [
+    2.7187371337022936,
+    1.8051430460859517,
+    1.6910551459085745,
+    1.6199021569040954,
+    1.5810289158195745,
+    1.5508954153686274,
+    1.5130900481685263,
+    1.4850786416257014,
+    1.465483366954522,
+    1.4513145611911524
+   ],
+   "wall_s": 2350.977206632,
+   "cpu_s": 2319.693839038,
+   "cpu_util": 0.9866934619758324,
+   "peak_extra_mib": 808.6875,
+   "params": 501552,
+   "train_bytes": 10031104,
+   "bytes_per_param": 20.00012760391744,
+   "epochs": 0.10031149842354779
+  },
+  "test": {
+   "params": 501552,
+   "bpb": 2.1194175403579267,
+   "bpb_sparsity_off": 2.1213386456871004,
+   "mean_attended_keys_per_query": 53.5
+  },
+  "infer": [
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.4535275117200115,
+     "decode_cpu_ms_per_byte": 3.7403345078125,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 196608
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.114973535155997,
+     "decode_cpu_ms_per_byte": 4.437133453124999,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1114112
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 256.0,
+    "wall_s": 6.234808513999269,
+    "cpu_s": 6.826576578999999,
+    "cpu_util": 1.0949135909582481,
+    "peak_extra_mib": 1070.6640625
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.8334484453095286,
+     "decode_cpu_ms_per_byte": 4.170655402343748,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 196608
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.182877503904336,
+     "decode_cpu_ms_per_byte": 4.547786003906255,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1114112
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 256.0,
+    "wall_s": 6.52760791899982,
+    "cpu_s": 7.171250448,
+    "cpu_util": 1.098603123377974,
+    "peak_extra_mib": 1073.359375
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.887559980466193,
+     "decode_cpu_ms_per_byte": 4.193307406250001,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 196608
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.8773406992191894,
+     "decode_cpu_ms_per_byte": 4.248198437499999,
+     "attended_keys_per_step": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1114112
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 256.0,
+    "wall_s": 6.572131674999582,
+    "cpu_s": 7.1972536489999985,
+    "cpu_util": 1.0951170799541925,
+    "peak_extra_mib": 1073.00390625
+   }
+  ]
+ },
+ "q_qsa": {
+  "train": {
+   "steps": 2450,
+   "dense_steps": 490,
+   "attended": 58.75,
+   "index_kl": 0.08792094141244888,
+   "final_ce": 1.4470266205923898,
+   "ce_curve": [
+    2.7128100137321316,
+    1.8079776223824948,
+    1.6937333613025898,
+    1.6197848504903365,
+    1.5813916834033266,
+    1.5462820155279977,
+    1.5114035839937172,
+    1.478620130188611,
+    1.4601295753401153,
+    1.4470266205923898
+   ],
+   "wall_s": 3181.998201599,
+   "cpu_s": 2079.162132129,
+   "cpu_util": 0.653413987187105,
+   "peak_extra_mib": 665.79296875,
+   "params": 501616,
+   "train_bytes": 10035200,
+   "bytes_per_param": 20.00574144365411,
+   "epochs": 0.10035245861073586
+  },
+  "test": {
+   "params": 501616,
+   "bpb": 2.10976459487054,
+   "bpb_sparsity_off": 2.1144918336246854,
+   "mean_attended_keys_per_query": 58.75
+  },
+  "infer": [
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.860934980469466,
+     "decode_cpu_ms_per_byte": 4.17744911328125,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 160000
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.1530194492196415,
+     "decode_cpu_ms_per_byte": 4.48406786328125,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 905472
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 208.256,
+    "wall_s": 5.315593292000813,
+    "cpu_s": 5.813725741000001,
+    "cpu_util": 1.0937115429332798,
+    "peak_extra_mib": 933.875
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 4.1424301445331935,
+     "decode_cpu_ms_per_byte": 4.438309902343751,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 160000
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 3.616549449223072,
+     "decode_cpu_ms_per_byte": 3.862940132812503,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 905472
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 208.256,
+    "wall_s": 5.321059013000195,
+    "cpu_s": 5.805558508000001,
+    "cpu_util": 1.0910532083587303,
+    "peak_extra_mib": 935.90234375
+   },
+   {
+    "decode_loops": null,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.793626738278988,
+     "decode_cpu_ms_per_byte": 4.084877906249999,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 160000
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.508830062501801,
+     "decode_cpu_ms_per_byte": 4.881560515624997,
+     "attended_keys_per_step": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 905472
+    },
+    "fixed_state_bytes": 27648,
+    "cache_bytes_per_context_byte_fp16": 208.256,
+    "wall_s": 5.477934634000121,
+    "cpu_s": 5.957134551999999,
+    "cpu_util": 1.087478210314086,
+    "peak_extra_mib": 936.80859375
+   }
+  ]
+ },
+ "hyb_dense": {
+  "train": {
+   "steps": 2414,
+   "dense_steps": null,
+   "attended": 256.5,
+   "final_ce": 1.5209412960590663,
+   "ce_curve": [
+    2.655178834293888,
+    1.9272106940320912,
+    1.7851681921986624,
+    1.7083010203610811,
+    1.66448229971763,
+    1.62872167593216,
+    1.5842387888936087,
+    1.5563731683240392,
+    1.5348374551757242,
+    1.519987009867593
+   ],
+   "wall_s": 4158.49374617,
+   "cpu_s": 4212.128568079,
+   "cpu_util": 1.012897656022303,
+   "peak_extra_mib": 2027.54296875,
+   "params": 494208,
+   "train_bytes": 9887744,
+   "bytes_per_param": 20.007252007252006,
+   "epochs": 0.09887789187196586
+  },
+  "test": {
+   "params": 494208,
+   "bpb_by_test_loops": {
+    "1": 2.3199135281236662,
+    "2": 2.2072396211077656,
+    "3": 2.1873953975635025,
+    "4": 2.1845167250810715,
+    "6": 2.194810870260995
+   },
+   "bpb": 2.1845167250810715,
+   "best_loops": 4
+  },
+  "infer": [
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 4.522097527345892,
+     "decode_cpu_ms_per_byte": 4.883804535156251,
+     "attended_keys_per_loop": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 245760
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.6768015351545955,
+     "decode_cpu_ms_per_byte": 4.857718941406248,
+     "attended_keys_per_loop": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1392640
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 320.0,
+    "wall_s": 13.952100784999857,
+    "cpu_s": 15.290651494999999,
+    "cpu_util": 1.0959390080839468,
+    "peak_extra_mib": 591.34765625
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 3.943844039064004,
+     "decode_cpu_ms_per_byte": 4.30436701171875,
+     "attended_keys_per_loop": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 245760
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.544224179689138,
+     "decode_cpu_ms_per_byte": 5.141733402343758,
+     "attended_keys_per_loop": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1392640
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 320.0,
+    "wall_s": 13.829937307000364,
+    "cpu_s": 15.140967988,
+    "cpu_util": 1.0947965744093449,
+    "peak_extra_mib": 590.01171875
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 4.059081316405866,
+     "decode_cpu_ms_per_byte": 4.371236949218748,
+     "attended_keys_per_loop": 640.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 245760
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.525249859376856,
+     "decode_cpu_ms_per_byte": 4.945217800781249,
+     "attended_keys_per_loop": 4224.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1392640
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 320.0,
+    "wall_s": 14.197528520999185,
+    "cpu_s": 15.623266338,
+    "cpu_util": 1.100421549771289,
+    "peak_extra_mib": 589.15234375
+   }
+  ]
+ },
+ "hyb_msa": {
+  "train": {
+   "steps": 2414,
+   "dense_steps": 483,
+   "attended": 53.5,
+   "index_kl": 0.878818154335022,
+   "final_ce": 1.5495724554378463,
+   "ce_curve": [
+    2.6525634255152024,
+    1.936841880137495,
+    1.8122288681164818,
+    1.7335993402726422,
+    1.6894040310531235,
+    1.6556195985232152,
+    1.6107003204060788,
+    1.5822505584890911,
+    1.5633459185168952,
+    1.5485193951990595
+   ],
+   "wall_s": 4782.595033073,
+   "cpu_s": 4888.289685803999,
+   "cpu_util": 1.0220998541586923,
+   "peak_extra_mib": 2354.50390625,
+   "params": 494208,
+   "train_bytes": 9887744,
+   "bytes_per_param": 20.007252007252006,
+   "epochs": 0.09887789187196586
+  },
+  "test": {
+   "params": 494208,
+   "bpb_by_test_loops": {
+    "1": 2.39671089751609,
+    "2": 2.2479655804099106,
+    "3": 2.221621530550264,
+    "4": 2.2166847255615845,
+    "6": 2.226816943701263
+   },
+   "bpb": 2.2166847255615845,
+   "best_loops": 4,
+   "bpb_sparsity_off": 2.223786415912578,
+   "mean_attended_keys_per_query": 53.5
+  },
+  "infer": [
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 5.471606539060758,
+     "decode_cpu_ms_per_byte": 5.861019574218751,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 294912
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 5.467754046875939,
+     "decode_cpu_ms_per_byte": 5.899668597656254,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1671168
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 384.0,
+    "wall_s": 19.545334017999267,
+    "cpu_s": 21.505167641,
+    "cpu_util": 1.1002711757801593,
+    "peak_extra_mib": 880.31640625
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 4.828153675777713,
+     "decode_cpu_ms_per_byte": 5.2125316484374995,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 294912
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 4.921418011715417,
+     "decode_cpu_ms_per_byte": 5.43199232812501,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1671168
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 384.0,
+    "wall_s": 20.156043339999997,
+    "cpu_s": 22.028432802,
+    "cpu_util": 1.0928946931903156,
+    "peak_extra_mib": 879.1640625
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 5.6937135117181015,
+     "decode_cpu_ms_per_byte": 6.151829132812502,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 294912
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 5.478754031248201,
+     "decode_cpu_ms_per_byte": 5.889729464843743,
+     "attended_keys_per_loop": 56.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1671168
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 384.0,
+    "wall_s": 19.991773523999655,
+    "cpu_s": 21.973963664,
+    "cpu_util": 1.099150289874021,
+    "peak_extra_mib": 881.296875
+   }
+  ]
+ },
+ "hyb_qsa": {
+  "train": {
+   "steps": 2413,
+   "dense_steps": 483,
+   "attended": 58.75,
+   "index_kl": 0.08756387233734131,
+   "final_ce": 1.5221390902254097,
+   "ce_curve": [
+    2.6718764013274576,
+    1.9411850910463768,
+    1.7910651938054571,
+    1.7098412691804878,
+    1.664189654761825,
+    1.6301352112125065,
+    1.5854775450536325,
+    1.5578533396186671,
+    1.5374593240096857,
+    1.521332868401935
+   ],
+   "wall_s": 4452.292793283,
+   "cpu_s": 4523.668026631,
+   "cpu_util": 1.0160311184959987,
+   "peak_extra_mib": 2124.671875,
+   "params": 494112,
+   "train_bytes": 9883648,
+   "bytes_per_param": 20.00284955637588,
+   "epochs": 0.09883693168477779
+  },
+  "test": {
+   "params": 494112,
+   "bpb_by_test_loops": {
+    "1": 2.345401711695752,
+    "2": 2.2079497697199253,
+    "3": 2.1856668214375117,
+    "4": 2.1822703683123694,
+    "6": 2.1923995230110793
+   },
+   "bpb": 2.1822703683123694,
+   "best_loops": 4,
+   "bpb_sparsity_off": 2.193970358799482,
+   "mean_attended_keys_per_query": 58.75
+  },
+  "infer": [
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 5.140701382817525,
+     "decode_cpu_ms_per_byte": 5.5109423828125,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 258304
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 5.678468816409321,
+     "decode_cpu_ms_per_byte": 6.208066753906255,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1462528
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 336.256,
+    "wall_s": 14.87280272300086,
+    "cpu_s": 16.310259805,
+    "cpu_util": 1.096650046986511,
+    "peak_extra_mib": 942.3359375
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 5.497688277344537,
+     "decode_cpu_ms_per_byte": 5.8807122343749985,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 258304
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 5.076413449224049,
+     "decode_cpu_ms_per_byte": 5.340944609374988,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1462528
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 336.256,
+    "wall_s": 15.594175733000156,
+    "cpu_s": 17.160756519000003,
+    "cpu_util": 1.100459351800472,
+    "peak_extra_mib": 942.08203125
+   },
+   {
+    "decode_loops": 4,
+    "short": {
+     "context_bytes": 768,
+     "decode_ms_per_byte": 5.217398753909919,
+     "decode_cpu_ms_per_byte": 5.580046933593749,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 769,
+     "growing_cache_bytes_fp16": 258304
+    },
+    "long": {
+     "context_bytes": 4352,
+     "decode_ms_per_byte": 5.710421695308554,
+     "decode_cpu_ms_per_byte": 6.3105146328125,
+     "attended_keys_per_loop": 62.5,
+     "cache_len": 4353,
+     "growing_cache_bytes_fp16": 1462528
+    },
+    "fixed_state_bytes": 102400,
+    "cache_bytes_per_context_byte_fp16": 336.256,
+    "wall_s": 15.690385763999984,
+    "cpu_s": 17.278882131000003,
+    "cpu_util": 1.1012401091275057,
+    "peak_extra_mib": 942.62109375
+   }
+  ]
+ }
+}
