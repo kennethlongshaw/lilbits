@@ -397,7 +397,8 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
                 x = torch.cat([x, corpus[ix + torch.arange(T, device=dev)].long()])
             for grp in opt.param_groups:
                 grp["lr"] = ex20.fl.lr_at(step - 1, hp["steps"], hp["lr"])
-            loss = ex20.ft_loss(model, x, m, n_text)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
+                loss = ex20.ft_loss(model, x, m, n_text)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -543,6 +544,9 @@ def cmd_sft(a) -> dict:
         cfg = ck["cfg"]
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"]}
+    if getattr(a, "fast", False):  # bf16 autocast, allocator capped below the card (WSL spills instead of OOM)
+        hp["bf16"] = True
+        torch.cuda.set_per_process_memory_fraction(0.75)
     if getattr(a, "wrong_first", None) is not None:
         hp["wrong_first"] = a.wrong_first
     rng = random.Random(hp["seed"])
@@ -961,6 +965,7 @@ def main() -> None:
     f.add_argument("src", nargs="?")
     f.add_argument("out")
     f.add_argument("--scratch", action="store_true", help="control: no stages 1-2")
+    f.add_argument("--fast", action="store_true", help="bf16 autocast + GPU memory cap")
     f.add_argument(
         "--kind",
         default="check",
