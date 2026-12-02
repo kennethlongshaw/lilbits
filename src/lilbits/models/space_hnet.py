@@ -109,9 +109,11 @@ class SpaceHNet(nn.Module):
         h, _ = _run(self.encoder, self.embed(x), None)
         b = self.boundaries(x)
         pid = b.long().cumsum(1) - 1  # patch index of every byte
-        # patch count rounded up to a multiple of 16: the extra patches are zeros after every row's real patches (the
-        # causal main network never lets them reach real ones), and torch.compile sees a few shapes, not one per count
-        n = -(-(int(pid.max()) + 1) // 16) * 16
+        # patch count rounded up to a multiple of max(16, T / 16): the extra patches are zeros after every row's real
+        # patches (the causal main network never lets them reach real ones), and torch.compile sees ~3 shapes per
+        # window length, not one per count
+        q = max(16, T // 16)
+        n = -(-(int(pid.max()) + 1) // q) * q
         # gather each row's boundary positions into (B, n, d_outer); rows with fewer patches are zero-padded at the
         # end (causal main network: padding after a row's last patch never reaches its real patches)
         slot = torch.where(b, pid, torch.full_like(pid, n))

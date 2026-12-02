@@ -11,6 +11,9 @@ gpu = ["helion>=1.6"]
 tune = ["optuna>=4.0"]
 plot = ["matplotlib>=3.8"]
 rg = ["reasoning-gym>=0.1.25"]
+fast = [
+    "fla-core>=0.6.0",
+]
 
 [project.scripts]
 lb-train = "lilbits.training.train:main"

@@ -45,7 +45,11 @@ from lilbits.measure import Meter  # noqa: E402
 
 ARCH = "hnet"
 # model sizes: "x2" doubles the 0.74M base in the main network (once per patch), so per-byte cost is unchanged
-SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6}}
+SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
+         "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5}}
+# --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
+# the 10M model trains at ~1.5 MB/s on an RTX 4090 vs ~0.2 MB/s in fp32 eager with 8 KB steps
+FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 32768}  # 8 x 32 KB micro-batches
 S1 = {"bytes_per_param": 100, "prose_frac": 0.2, "prose_per_task_level": 1500, "lr": 3e-3, "wd": 0.01,
       "bytes_per_step": 8192, "windows": (128, 256, 512, 1024), "seed": 0}  # fmt: skip
 # stage 2: the same data, long and variable windows, continued from stage 1 at a lower peak lr
@@ -103,9 +107,17 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
     fixed byte budget per step; cosine lr from hp lr."""
     dev = ex20.device()
     opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True)
-    step_fn = lambda x: ex20.fl.loss_fn(model, x)[0]
-    if compile_:  # the H-Net recompiles per window length and patch count: ~5 min of warmup for a small speedup
-        step_fn = torch.compile(step_fn, dynamic=False)
+    loss_fn = lambda x: ex20.fl.loss_fn(model, x)[0]
+    if hp.get("micro_bytes"):  # cap the caching allocator below the card: WSL would spill to host RAM, not OOM
+        torch.cuda.set_per_process_memory_fraction(0.75)
+    if compile_ or hp.get("compile"):  # one compile per window length x patch bucket (~1 min each)
+        torch._dynamo.config.cache_size_limit = max(64, torch._dynamo.config.cache_size_limit)
+        torch._dynamo.config.accumulated_cache_size_limit = max(512, torch._dynamo.config.accumulated_cache_size_limit)
+        loss_fn = torch.compile(loss_fn, dynamic=False)
+
+    def step_fn(x):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
+            return loss_fn(x)
     g = torch.Generator(device=dev).manual_seed(hp["seed"])
     gl = torch.Generator().manual_seed(hp["seed"] + 1)
     log, losses = [], []
@@ -124,9 +136,15 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
             x = torch.cat(rows).long()
             for grp in opt.param_groups:
                 grp["lr"] = ex20.fl.lr_at(step - 1, steps, hp["lr"])
-            loss = step_fn(x)
+            k = max(1, len(x) * L // hp.get("micro_bytes", len(x) * L))  # gradient accumulation over k micro-batches
+            if k > 1:  # mix prose and wiki rows across micro-batches
+                x = x[torch.randperm(len(x), device=dev, generator=g)]
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            loss = 0.0
+            for xm in x.chunk(k):
+                lm = step_fn(xm) / k
+                lm.backward()
+                loss = loss + lm.detach()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             losses.append(loss.detach())
@@ -153,6 +171,11 @@ def cmd_pretrain(a) -> dict:
     """Stage 1: WikiText-103 + world prose, windows of 128-1,024 bytes, steps from bytes per parameter."""
     dev = ex20.device()
     cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS, **SIZES[getattr(a, "size", "base")]}
+    S1 = {**globals()["S1"], **(FAST if getattr(a, "fast", False) else {})}
+    if getattr(a, "bytes_per_param", 0):
+        S1["bytes_per_param"] = a.bytes_per_param
+    if getattr(a, "lr", 0):
+        S1["lr"] = a.lr
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
@@ -172,6 +195,27 @@ def cmd_pretrain(a) -> dict:
     return res
 
 
+@torch.no_grad()
+def cmd_testbpb(a) -> None:
+    """Bits per byte on the whole WikiText-103 test split (1.24 MB) in non-overlapping windows (state reset per
+    window), bf16: the number to compare models by; lm_eval's samples are 32 KB."""
+    dev = ex20.device()
+    test = CorpusBytes("test", source=ex20.CORPUS).data.to(dev)
+    L = a.window
+    for path in a.ckpts:
+        model = ex20.load(path)[0].to(dev).eval()
+        n, tot, cnt = (len(test) - 1) // L, 0.0, 0
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            for i in range(0, n, 16):
+                idx = torch.arange(i, min(i + 16, n), device=dev)[:, None] * L + torch.arange(L + 1, device=dev)
+                x = test[idx].long()
+                logits = model(x[:, :-1])[0].float()
+                tot += F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten(), reduction="sum").item()
+                cnt += x[:, 1:].numel()
+        print(f"{path}: WikiText-103 test, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb",
+              flush=True)  # fmt: skip
+
+
 def cmd_midtrain(a) -> dict:
     """Stage 2: long-context, variable-length continued pretraining from stage 1 on the same data (windows
     512-4,096 bytes); bits per byte by position out to 8 KB, before and after."""
@@ -182,6 +226,10 @@ def cmd_midtrain(a) -> dict:
     d = stage_data(dev)
     before = lm_eval(model, d)
     hp = {**S2, "steps": a.steps or S2["steps"]}
+    if getattr(a, "fast", False):  # same bytes as the default stage 2 unless --mbytes, in 256 KB steps
+        hp = {**hp, **FAST, "lr": ck["cfg"]["pretrain"]["lr"] / 3}
+        hp["steps"] = a.steps or math.ceil((a.mbytes or S2["steps"] * S2["bytes_per_step"] / 1e6) * 1e6
+                                           / hp["bytes_per_step"])  # fmt: skip
     print(f"stage 2 from {a.src}: {hp['steps']} steps x {hp['bytes_per_step']} bytes, windows {hp['windows']}",
           flush=True)  # fmt: skip
     rec = lm_stage(model, hp, d, hp["steps"], a.log_every, False)
@@ -785,11 +833,19 @@ def main() -> None:
     p.add_argument("--log-every", type=int, default=500)
     p.add_argument("--compile", action="store_true")
     p.add_argument("--size", choices=sorted(SIZES), default="base")
+    p.add_argument("--fast", action="store_true", help="bf16 + torch.compile + 256 KB steps (use the fast extra)")
+    p.add_argument("--bytes-per-param", type=float, default=0)
+    p.add_argument("--lr", type=float, default=0)
     m = sub.add_parser("midtrain", help="stage 2")
     m.add_argument("src")
     m.add_argument("out")
     m.add_argument("--steps", type=int, default=0)
     m.add_argument("--log-every", type=int, default=250)
+    m.add_argument("--fast", action="store_true", help="bf16 + torch.compile + 256 KB steps")
+    m.add_argument("--mbytes", type=float, default=0, help="with --fast: training bytes in MB (default: as stage 2)")
+    tb = sub.add_parser("testbpb", help="bpb on the whole WikiText-103 test split")
+    tb.add_argument("ckpts", nargs="+")
+    tb.add_argument("--window", type=int, default=4096)
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
@@ -854,7 +910,7 @@ def main() -> None:
         return
     cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
             "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow,
-            "perturb": cmd_perturb, "widen": cmd_widen}  # fmt: skip
+            "perturb": cmd_perturb, "widen": cmd_widen, "testbpb": cmd_testbpb}  # fmt: skip
     cmds[a.cmd](a)
 
 

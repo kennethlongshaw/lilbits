@@ -115,6 +115,26 @@ def chunk_gated_delta_rule(q, k, v, g, beta, initial_state=None, chunk: int = 64
     return o, S
 
 
+_FLA = []
+
+
+def _fla_chunk():
+    """flash-linear-attention's fused Triton `chunk_gated_delta_rule` (the `fast` extra), the same algorithm as
+    `chunk_gated_delta_rule` above (outputs agree to ~3e-4 in fp32); None when it is not installed or
+    LILBITS_NO_FLA is set, and the pure-PyTorch rule is used."""
+    if not _FLA:
+        import os
+
+        try:
+            if os.environ.get("LILBITS_NO_FLA"):
+                raise ImportError
+            from fla.ops.gated_delta_rule import chunk_gated_delta_rule as f
+        except ImportError:
+            f = None
+        _FLA.append(f)
+    return _FLA[0]
+
+
 class GatedDeltaNet(nn.Module):
     def __init__(self, d_model: int, n_heads: int, linear: LinearFactory, conv_size: int = 4, lb_gates: bool = False):
         super().__init__()
@@ -157,8 +177,15 @@ class GatedDeltaNet(nn.Module):
         if all_states:
             o, S = gated_delta_rule(q, k, v, g, beta, initial_state, all_states=True)
         else:
-            rule = chunk_gated_delta_rule if T >= self.chunk_min else gated_delta_rule
-            o, S = rule(q, k, v, g, beta, initial_state)
+            if T >= self.chunk_min and x.is_cuda and _fla_chunk() is not None:
+                dt = torch.get_autocast_dtype("cuda") if torch.is_autocast_enabled("cuda") else q.dtype
+                q, k, v, beta = (t.to(dt) for t in (q, k, v, beta))  # the kernel wants one dtype (g stays fp32)
+                o, S = _fla_chunk()(q, k, v, g.float(), beta, scale=1.0, initial_state=initial_state,
+                                    output_final_state=return_state)  # fmt: skip
+                o = o.to(x.dtype)
+            else:
+                rule = chunk_gated_delta_rule if T >= self.chunk_min else gated_delta_rule
+                o, S = rule(q, k, v, g, beta, initial_state)
         o = self.o_norm(o) * F.silu(heads(self.gate(x)))
         out = self.o(o.reshape(B, T, C))
         return (out, S) if return_state else out
