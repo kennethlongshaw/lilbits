@@ -12,7 +12,7 @@ The new models use plain SFT. Stage 3 is 500 SFT steps per task (count, lookup),
 weights. Runs used 2 threads with two runs at once. bpb is next-byte bits per byte on the first 40 KB of the
 Shakespeare test split, measured after pretraining. Decode was timed on 1 thread: a 200-byte prefill, then 64
 greedy bytes with each model's cache, taking the median of 5. The old operator loop was timed in hard routing, its
-inference mode. Script: `/tmp/cmp13/train.py`, not checked in because it imports the removed operator loop.
+inference mode. The comparison scripts are not checked in, because they import the removed operator loop.
 
 | model | branches per block | blocks | params | bpb | pretrain wall s | prefill 200 B ms | decode ms / byte | count | lookup |
 |---|---|---|---|---|---|---|---|---|---|
