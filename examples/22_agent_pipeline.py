@@ -547,6 +547,8 @@ def cmd_sft(a) -> dict:
     if getattr(a, "fast", False):  # bf16 autocast, allocator capped below the card (WSL spills instead of OOM)
         hp["bf16"] = True
         torch.cuda.set_per_process_memory_fraction(0.75)
+    if getattr(a, "repair", False):  # 3b: a near miss, check names what is broken, then the repair
+        hp["repair"] = True
     if getattr(a, "wrong_first", None) is not None:
         hp["wrong_first"] = a.wrong_first
     rng = random.Random(hp["seed"])
@@ -561,7 +563,7 @@ def cmd_sft(a) -> dict:
 
         def ep(p):
             if rng.random() >= hp["replay_3a"]:
-                return W.tool_episode(p, rng)
+                return W.tool_episode(p, rng, repair=bool(hp.get("repair")))
             return W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
 
         levels = [[ep(p) for p in W.problems("train", lv, hp["n_per_task"], block=1)] for lv in range(3)]
@@ -987,6 +989,7 @@ def main() -> None:
     f.add_argument("out")
     f.add_argument("--scratch", action="store_true", help="control: no stages 1-2")
     f.add_argument("--fast", action="store_true", help="bf16 autocast + GPU memory cap")
+    f.add_argument("--repair", action="store_true", help="3b: near miss -> 'n broken: <what>' -> the repair")
     f.add_argument(
         "--kind",
         default="check",

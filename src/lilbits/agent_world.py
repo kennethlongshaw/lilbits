@@ -239,26 +239,31 @@ def solution(p: Problem) -> tuple[str, str, str]:
             " ".join(map(str, cyc)), p.answer)  # fmt: skip
 
 
-def check(p: Problem, witness: str) -> str:
+def check(p: Problem, witness: str, detail: bool | None = None) -> str:
     """The tool. Returns "ok" when the witness satisfies every rule, else "<n> broken" ("bad format" if it does not
-    parse). It judges the witness, not the final answer."""
+    parse); with detail (default: CHECK_DETAIL) "<n> broken: <the first broken rule>", e.g. "1 broken: Mason's
+    statement", "2 broken: t3, t5", "1 broken: row 2 repeats 3", "1 broken: 4 is before its prerequisite 1". It
+    judges the witness, not the final answer."""
     md, w = p.entry["metadata"], witness.strip()
     if p.task == "knights_knaves":
         roles = _kk_parse(md, w)
         if roles is None:
             return "bad format"
-        k = _kk_broken(md, roles)
+        bad = [f"{md['names'][i]}'s statement" for i, st in enumerate(md["statements"])
+               if _kk_eval(st, roles) != roles[i]]  # fmt: skip
+        k = len(bad)
     elif p.task == "circuit_logic":
         got = dict(re.findall(r"t(\d+)=([01])", w))
         vals = _circ_values(md)
         if len(got) != len(vals):
             return "bad format"
-        k = sum(int(got.get(str(i + 1), -1)) != v for i, v in enumerate(vals))
+        bad = [f"t{i + 1}" for i, v in enumerate(vals) if int(got.get(str(i + 1), -1)) != v]
+        k, bad = len(bad), [", ".join(bad)]
     elif p.task == "mini_sudoku":
         g = _sudoku_grid(w)
         if g is None:
             return "bad format"
-        k = _sudoku_broken(md, g)
+        k, bad = _sudoku_broken(md, g), _sudoku_where(md, g)
     else:
         n, prereq = len(md["courses"]), md["prerequisites"]
         nums = [int(x) for x in re.findall(r"\d+", w)]
@@ -266,15 +271,41 @@ def check(p: Problem, witness: str) -> str:
             if sorted(nums) != list(range(n)):
                 return "bad format"
             pos = {c: i for i, c in enumerate(nums)}
-            k = sum(pos[b] > pos[a] for a, b in prereq)
+            bad = [f"{a} is before its prerequisite {b}" for a, b in prereq if pos[b] > pos[a]]
         elif w.startswith("cycle"):
             if len(nums) < 3 or nums[0] != nums[-1]:
                 return "bad format"
             edges = {(a, b) for a, b in prereq}
-            k = sum((x, y) not in edges for x, y in itertools.pairwise(nums))
+            bad = [f"{x} does not need {y}" for x, y in itertools.pairwise(nums) if (x, y) not in edges]
         else:
             return "bad format"
-    return "ok" if k == 0 else f"{k} broken"
+        k = len(bad)
+    if k == 0:
+        return "ok"
+    show = CHECK_DETAIL if detail is None else detail
+    return f"{k} broken: {bad[0]}" if show and bad else f"{k} broken"
+
+
+# a tool call past max_calls ends the episode with no answer (reward 0); False: the old "no calls left" reply
+HARD_BUDGET = True
+# check() names the first broken rule ("1 broken: Mason's statement") unless this is False (the old "1 broken")
+CHECK_DETAIL = True
+
+
+def _sudoku_where(md, g) -> list[str]:
+    """The broken rules of a filled grid, in reading order: a changed given cell, then rows, columns and boxes that
+    repeat a number."""
+    out = [f"row {r + 1} column {c + 1} is a given {md['puzzle'][r][c]}" for r in range(4) for c in range(4)
+           if md["puzzle"][r][c] not in (0, g[r][c])]  # fmt: skip
+    for r in range(4):
+        out += [f"row {r + 1} repeats {v}" for v in sorted(set(g[r])) if g[r].count(v) > 1]
+    for c in range(4):
+        col = [g[r][c] for r in range(4)]
+        out += [f"column {c + 1} repeats {v}" for v in sorted(set(col)) if col.count(v) > 1]
+    for i, (br, bc) in enumerate(((0, 0), (0, 2), (2, 0), (2, 2))):
+        box = [g[r][c] for r in (br, br + 1) for c in (bc, bc + 1)]
+        out += [f"box {i + 1} repeats {v}" for v in sorted(set(box)) if box.count(v) > 1]
+    return out
 
 
 def wrong_witness(p: Problem, rng: random.Random) -> str | None:
@@ -485,7 +516,8 @@ def general_tool_episode(p: Problem, rng: random.Random) -> tuple[bytes, list[bo
                    (ASSISTANT + r + END, True)])  # fmt: skip
 
 
-def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls: int = 2) -> tuple[bytes, list[bool]]:
+def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls: int = 2,
+                 repair: bool = False) -> tuple[bytes, list[bool]]:  # fmt: skip
     """The tool protocol with no worked solution: call `check` with a candidate witness (right with p_right, else a
     near miss), read the result; `ok` -> answer in the user's format from that witness; `n broken` -> call again
     with a new candidate; out of calls -> answer from the last witness anyway. Every assistant byte is trained:
@@ -493,8 +525,12 @@ def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls
     _, right, _ = solution(p)
     turns = [(USER + p.question + END, False)]
     w = right
-    for _ in range(max_calls):
-        w = right if rng.random() < p_right else (wrong_witness(p, rng) or right)
+    for i in range(max_calls):
+        if repair:  # first a near miss (one thing wrong) or the right witness; after "n broken: <what>" usually the
+            # repair, sometimes another near miss, after which the answer is given from it anyway (the budget is 2)
+            w = right if rng.random() < (0.7 if i > 0 else p_right) else (wrong_witness(p, rng) or right)
+        else:
+            w = right if rng.random() < p_right else (wrong_witness(p, rng) or right)
         r = check(p, w)
         turns += [(ASSISTANT + CALL + "check " + w + END, True), (RESULT + r + END, False)]
         if r == "ok":
@@ -580,6 +616,9 @@ def run_episode(lm, p: Problem, max_calls: int = 2, max_new: int = 640, greedy: 
                     break
                 w += bytes([c])
             witness = w.decode("utf-8", errors="replace")
+            if len(calls) >= max_calls and HARD_BUDGET:  # over the call budget: the episode ends with no answer
+                calls.append((witness, "over budget"))
+                return {"answer": None, "calls": calls, "valid": False, "gen_bytes": gen}
             result = run_tool(p, witness, user or p.question) if len(calls) < max_calls else "no calls left"
             calls.append((witness, result))
             logits = lm.prefill(list((END + RESULT + result + END + ASSISTANT).encode()))
@@ -643,6 +682,9 @@ def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, tempera
         if b == ord(END):
             if in_call:  # end of a tool call: run the tool, feed its result and a new assistant turn
                 w = wit.decode("utf-8", errors="replace")
+                if len(calls) >= max_calls and HARD_BUDGET:  # over the call budget: the episode ends with no answer
+                    calls.append((w, "over budget"))
+                    return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": None, "calls": calls, "valid": False}
                 r = run_tool(p, w, user or p.question) if len(calls) < max_calls else "no calls left"
                 calls.append((w, r))
                 ctx = list((RESULT + r + END + ASSISTANT).encode())
