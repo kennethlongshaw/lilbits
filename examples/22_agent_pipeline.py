@@ -603,15 +603,26 @@ def report_agent(ckpt: str, name: str) -> dict:
 # --- stage 4: GRPO on agent episodes ---------------------------------------------------------------------------
 
 S4 = {"steps": 200, "prompts": 32, "group": 16, "oversample": 4, "lr": 1e-4, "wd": 0.0, "epochs": 2, "clip": 0.2,
-      "kl": 0.02, "max_new": 400, "call_cost": 0.05, "micro_bytes": 65536, "workers": 16}  # fmt: skip
+      "kl": 0.02, "max_new": 400, "call_cost": 0.05, "repeat_cost": 0.0, "micro_bytes": 65536,
+      "workers": 16}  # fmt: skip
 
 
-def agent_reward(p, o: dict, call_cost: float) -> float:
-    """1 if the final answer passes the Reasoning Gym verifier, else 0; minus call_cost per tool call; 0 for an
-    episode that never gave an answer (broken format or out of bytes)."""
+def repeats(o: dict) -> int:
+    """Tool calls identical to an earlier call in the same episode (the same request, so the same reply)."""
+    seen, n = set(), 0
+    for call, _ in o["calls"]:
+        n += call.strip() in seen
+        seen.add(call.strip())
+    return n
+
+
+def agent_reward(p, o: dict, call_cost: float, repeat_cost: float = 0.0) -> float:
+    """1 if the final answer passes the Reasoning Gym verifier, else 0; minus call_cost per tool call and
+    repeat_cost per call that repeats an earlier one; 0 for an episode that never gave an answer (broken format or
+    out of bytes)."""
     if o["answer"] is None:
         return 0.0
-    return float(W.score(p, o["answer"]) >= 1.0) - call_cost * len(o["calls"])
+    return float(W.score(p, o["answer"]) >= 1.0) - call_cost * len(o["calls"]) - repeat_cost * repeats(o)
 
 
 def cmd_grpo(a) -> dict:
@@ -636,6 +647,8 @@ def cmd_grpo(a) -> dict:
     opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=hp["lr"], betas=(0.9, 0.95),
                             weight_decay=hp["wd"])  # fmt: skip
     fn = lambda x: model(x)[0]
+    if getattr(a, "repeat_cost", None) is not None:
+        hp["repeat_cost"] = a.repeat_cost
     if getattr(a, "fast", False):  # bf16 forward passes, smaller micro-batches, allocator capped below the card
         hp["fast"], hp["micro_bytes"] = True, hp["micro_bytes"] // 2
         torch.cuda.set_per_process_memory_fraction(0.75)
@@ -667,13 +680,14 @@ def cmd_grpo(a) -> dict:
                 outs = submit(step)()
             sample_s += time.perf_counter() - ts  # with --overlap: only the time the GPU waited for rollouts
             G = hp["group"]
-            rew = [agent_reward(probs[i // G], o, hp["call_cost"]) for i, o in enumerate(outs)]
+            rew = [agent_reward(probs[i // G], o, hp["call_cost"], hp["repeat_cost"]) for i, o in enumerate(outs)]
             right = [float(o["answer"] is not None and W.score(probs[i // G], o["answer"]) >= 1.0)
                      for i, o in enumerate(outs)]  # fmt: skip
             keep = [i for i in range(len(probs)) if max(rew[i * G : (i + 1) * G]) > min(rew[i * G : (i + 1) * G])]
             keep = keep[: hp["prompts"]]
             row = {"step": step, "reward": sum(rew) / len(rew), "right": sum(right) / len(right),
-                   "calls": sum(len(o["calls"]) for o in outs) / len(outs), "kept_groups": len(keep)}  # fmt: skip
+                   "calls": sum(len(o["calls"]) for o in outs) / len(outs), "kept_groups": len(keep),
+                   "repeats": sum(map(repeats, outs)) / len(outs)}  # fmt: skip
             if keep:
                 sel = [i * G + j for i in keep for j in range(G)]
                 r = torch.tensor([rew[i] for i in sel], device=dev).view(-1, G)
@@ -992,6 +1006,7 @@ def main() -> None:
     g.add_argument("--train-new", action="store_true", help="train only the blocks `grow` added")
     g.add_argument("--overlap", action="store_true", help="sample step t+1 on the CPU while the GPU trains step t")
     g.add_argument("--fast", action="store_true", help="bf16 forward passes, 32 KB micro-batches, GPU memory cap")
+    g.add_argument("--repeat-cost", type=float, help="reward penalty per tool call identical to an earlier one")
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
