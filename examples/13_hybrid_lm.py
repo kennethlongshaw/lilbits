@@ -1,8 +1,17 @@
-"""Hybrid byte LM (models/hybrid.py): each block sums a Gated DeltaNet, causal attention, a short convolution and a
-re-read of the input (the hidden state projects a query over the byte embeddings; the result goes back into the
-hidden state), run side by side, then a SwiGLU. No router: every branch sees every byte, each has one learned gain
-per block, and training decides what each technique is used for. Compared against an attention-only stack of about
-the same size.
+"""Hybrid byte LM with a re-read of the input (models/hybrid.py), in two variants trained side by side.
+
+Each block runs four sequence mixers side by side and sums them (one learned gain each), then a SwiGLU:
+Gated DeltaNet, causal attention, a short convolution, and a re-read. The re-read is attention whose queries come
+from the hidden state and whose keys / values come from the raw byte embeddings: a block goes back to the untouched
+text with what it now knows, and the result is added back into the hidden state.
+
+    reread   the re-read runs on every byte (no routing at all)
+    gated    the re-read is routed: a per-byte gate, sigmoid(w . h + b), scales it, and at inference it is skipped
+             below 0.5 (only the byte's key / value is cached, from a 256-row table). The gate is free while
+             pretraining, then gets a usage penalty (--gate-l1) and, unless --no-gate-task, a balanced target that
+             opens it on lookup answer bytes and shuts it on every byte of the other tasks
+
+Defaults are the 380k-parameter setting (d 88, 2 blocks); results in results/epoch_runs/13_hybrid_vs_oploop.md.
 
 Training stages (each model gets the same):
     pretrain  next-byte LM (--pretrain-steps) on a mix of Shakespeare and dense op streams (--dense-frac): key-value
@@ -10,20 +19,16 @@ Training stages (each model gets the same):
     mixed     SFT on generated problems drawn from every task (--mixed-steps)
     SFT       the chosen task alone (--steps)
 
-    models   hybrid   gdn + attn + conv + reread branches per block (--layers blocks, --branches to pick a subset)
-             attn     attention-only blocks (--attn-layers, default 2 x --layers: about the same parameters)
+    models   reread, gated (above); --branches picks a subset of gdn, attn, conv, reread for both
     tasks    (op_tasks.py, Shakespeare character names)
              lookup   "AGE OF X: A 17, X 13, ... =>" -> 13
              count    "COUNT X: X, Y, X, ... =>" -> 2
              argmax   "OLDEST: A 17, B 13, ... =>" -> the oldest name
              sort     "SORT: ... =>" -> names in order
              path     "EDGES: A-B, ...; PATH A C =>" -> "A B C" (any shortest path scores 1, a longer valid one 0.5)
-    test     exact-match score on held-out problems, Shakespeare test-split bits per byte, learned branch gains
+    test     exact-match score on held-out problems, Shakespeare test-split bits per byte, learned branch gains,
+             and for the gated model the share of re-read gates open on answer vs prompt bytes
     infer    answer latency, prefill and per-byte decode cost with the cache
-
-    --gate-reread puts a per-byte gate on the re-read (skipped at inference when it is below 0.5) with a usage
-    penalty (--gate-l1, from the mixed stage on); --gate-task also trains the gate open on lookup answers and shut on
-    the other tasks (balanced BCE).
 
     uv run python examples/13_hybrid_lm.py --task count
     uv run python examples/13_hybrid_lm.py --task lookup --epochs 1 --threads 4
@@ -48,9 +53,8 @@ from lilbits.shakespeare import ShakespeareBytes, segment_tensors, text_of
 
 def add_args(ap):
     ap.add_argument("--task", default="count", choices=list(TASKS))
-    ap.add_argument("--d", type=int, default=96)
+    ap.add_argument("--d", type=int, default=88)
     ap.add_argument("--layers", type=int, default=2)
-    ap.add_argument("--attn-layers", type=int, default=0, help="attention-only baseline depth (0: 2 x --layers)")
     ap.add_argument("--branches", default=",".join(BRANCHES), help=f"hybrid branches, comma-separated: {BRANCHES}")
     ap.add_argument("--pretrain-steps", type=int, default=2, help="LM steps (default: smoke run)")
     ap.add_argument("--dense-frac", type=float, default=0.5, help="pretrain: share of rows from dense op streams")
@@ -70,7 +74,6 @@ def add_args(ap):
     ap.add_argument("--schedule", default="constant", choices=["constant", "cosine"])
     ap.add_argument("--problems", type=int, default=4000, help="generated problems per task epoch (SFT)")
     ap.add_argument("--level", type=int, default=1, choices=[0, 1], help="0: easy curriculum start (1-letter names)")
-    ap.add_argument("--gate-reread", action="store_true", help="per-byte gate on the re-read, skipped below 0.5")
     ap.add_argument(
         "--gate-l1",
         type=float,
@@ -78,20 +81,19 @@ def add_args(ap):
         help="gated re-read: usage penalty on the mean gate (mixed and SFT stages)",
     )
     ap.add_argument(
-        "--gate-task",
+        "--no-gate-task",
         action="store_true",
-        help="gated re-read: in the mixed / SFT stages, train the gate open on lookup answer bytes and shut on "
-        "every byte of the other tasks",
+        help="gated model: drop the task target (by default the mixed / SFT stages train the gate open on lookup "
+        "answer bytes and shut on every byte of the other tasks)",
     )
 
 
 def build(args, meta):
     torch.manual_seed(args.seed)
+    branches = args.branches.split(",")
     return {
-        "hybrid": HybridLM(
-            args.d, args.layers, args.branches.split(","), gate_reread=getattr(args, "gate_reread", False)
-        ),
-        "attn": HybridLM(args.d, args.attn_layers or 2 * args.layers, ("attn",)),
+        "reread": HybridLM(args.d, args.layers, branches),
+        "gated": HybridLM(args.d, args.layers, branches, gate_reread=True),
     }
 
 
@@ -116,10 +118,10 @@ def train_fn(models, args, fab):
         return segment_tensors(r, args.seq)
 
     def with_gate_target(tasks, rng):
-        """Rows for these tasks; with --gate-task also the re-read gate target (B, T): 1 on lookup answer
-        positions, 0 on every position of the other tasks, -1 (no target) elsewhere."""
+        """Rows for these tasks and the re-read gate target (B, T): 1 on lookup answer positions, 0 on every
+        position of the other tasks, -1 (no target) elsewhere. Models without a gate ignore it."""
         x, mk = segment_tensors(rows([make(t, rng, args.level) for t in tasks]), args.seq)
-        if not args.gate_task:
+        if getattr(args, "no_gate_task", False):
             return x, mk
         target = torch.full(mk.shape, -1, dtype=torch.long)
         for i, t in enumerate(tasks):
