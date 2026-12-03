@@ -636,7 +636,14 @@ def cmd_grpo(a) -> dict:
     opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=hp["lr"], betas=(0.9, 0.95),
                             weight_decay=hp["wd"])  # fmt: skip
     fn = lambda x: model(x)[0]
-    tlp = lambda f, x: f(x[:, :-1]).float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
+    if getattr(a, "fast", False):  # bf16 forward passes, smaller micro-batches, allocator capped below the card
+        hp["fast"], hp["micro_bytes"] = True, hp["micro_bytes"] // 2
+        torch.cuda.set_per_process_memory_fraction(0.75)
+
+    def tlp(f, x):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("fast"))):
+            out = f(x[:, :-1])
+        return out.float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
     log, sample_s = [], 0.0
     per_level = max(1, math.ceil(hp["prompts"] * hp["oversample"] / 12))
     torch.cuda.reset_peak_memory_stats()
@@ -984,6 +991,7 @@ def main() -> None:
     g.add_argument("--log-every", type=int, default=10)
     g.add_argument("--train-new", action="store_true", help="train only the blocks `grow` added")
     g.add_argument("--overlap", action="store_true", help="sample step t+1 on the CPU while the GPU trains step t")
+    g.add_argument("--fast", action="store_true", help="bf16 forward passes, 32 KB micro-batches, GPU memory cap")
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")
