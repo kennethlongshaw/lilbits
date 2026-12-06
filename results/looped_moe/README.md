@@ -199,6 +199,30 @@ What v2 shows:
 So two implementations now agree: at ~600K params and 20 bytes/param, looped MoE with these stabilizers is no better
 than plain MoE, and both lose to a dense GDN stack at equal stored size. The remaining untested axis is scale.
 
+## Cost of every variant (fineweb_edu)
+
+All train on the same 12.4 MB (3,018 steps of 8 x 512 bytes). bpb is the mean of 2 seeds where two were run (dense,
+moe, lmoe_cold, lmoe_naive, all lmoe2_*). Weights read per byte = multiply-adds per byte (inference FLOPs ~2x).
+Decode: batch 1, 1 thread, PyTorch eager, median of 3 quiet processes. Train time / RAM: one thread per run, 4 runs
+sharing the 4-vCPU machine; RAM is the process's peak above baseline. Decode memory is a fixed 9 KB GDN state per
+block application (dense 46 KB, moe 37 KB, a looped model at 4 loops 55 KB), whatever the context length.
+
+| variant | params | fp16 / int8 size | bpb | weights read per byte at 1 / 2 / 4 loops | decode ms/B at 1 / 2 / 4 loops | train s/step | train time | train RAM |
+|---|---|---|---|---|---|---|---|---|
+| dense | 630K | 1.26 / 0.63 MB | **2.085** | 630K | 2.60 | 1.05 | 53 min | 823 MB |
+| moe | 584K | 1.17 / 0.58 MB | 2.122 | 510K | 3.35 | 0.93 | 47 min | 707 MB |
+| dloop | 619K | 1.24 / 0.62 MB | 2.141 | 618K / 970K / 1.67M | 1.91 / 2.95 / 4.71 | 0.93 | 47 min | 871 MB |
+| dloop_h | 656K | 1.31 / 0.66 MB | 2.160 | 655K / 1.04M / 1.82M | 2.20 / 3.28 / 5.16 | 1.00 | 50 min | 1,100 MB |
+| lmoe | 611K | 1.22 / 0.61 MB | 2.136 | 389K / 510K / 754K | 2.77 / 3.77 / 6.28 | 0.94 | 47 min | 757 MB |
+| lmoe_h | 618K | 1.24 / 0.62 MB | 2.160 | 396K / 525K / 783K | 2.54 / 3.79 / 6.00 | 0.91 | 46 min | 799 MB |
+| lmoe_h_lr1 | 618K | 1.24 / 0.62 MB | 2.145 | 396K / 525K / 783K | 2.38 / 3.84 / 5.95 | 0.76 | 38 min | 794 MB |
+| lmoe_cold | 618K | 1.24 / 0.62 MB | 2.121 | 396K / 525K / 783K | 2.51 / 4.01 / 5.81 | 0.86 | 43 min | 798 MB |
+| lmoe_naive | 610K | 1.22 / 0.61 MB | 2.115 | 754K (always 4 loops) | 5.74 (always 4 loops) | 1.33 | 67 min | 1,077 MB |
+| lmoe2_nohyp | 629K | 1.26 / 0.63 MB | 2.124 | 407K / 547K / 828K | 2.46 / 3.62 / 6.61 | 1.04 | 52 min | 761 MB |
+| lmoe2_cold | 647K | 1.29 / 0.65 MB | 2.137 | 425K / 583K / 900K | 2.73 / 4.07 / 6.50 | 1.19 | 60 min | 877 MB |
+| lmoe2_h | 647K | 1.29 / 0.65 MB | 2.153 | 425K / 583K / 900K | 3.30 / 3.30 / 6.52 | 1.11 | 56 min | 872 MB |
+| lmoe2_div | 647K | 1.29 / 0.65 MB | 2.152 | 425K / 583K / 900K | 2.97 / 4.45 / 6.79 | 1.13 | 57 min | 878 MB |
+
 ## Reproduce
 
     uv run python examples/20_looped_moe_hyper.py                       # smoke run, all models
