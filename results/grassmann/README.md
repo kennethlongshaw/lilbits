@@ -113,3 +113,37 @@ mixer for free (fewer params and state), or that its main network needs more dat
 Eager speed (1 thread, untrained): Grassmann main prefill 19.4K / 28.8K / 26.3K B/s at 256 / 1024 / 4096 against
 GDN's 17.2K / 23.3K / 23.6K. Streaming decode (conv 1) takes 1.27 vs 1.35 ms/B, because the per-byte encoder and
 decoder dominate it. The main state is 2.5 KB (r10) or 5.6 KB (r22) against 37 KB.
+
+## Grassmann in the H-Net's per-byte encoder / decoder (2026-12-06)
+
+`--outer-mixer grassmann --outer-rank 9` makes the encoder and decoder pre-norm Grassmann blocks (byte offsets
+{1, 2, 4, 8, 12, 16}, per-offset projections), param-matched to the GDN ones. Same recipe as above.
+
+| encoder / decoder + main | params | held-out bpb | train s / step | prefill B/s at 256 / 1024 / 4096 | stream decode ms/B | decode state |
+|---|---|---|---|---|---|---|
+| GDN + GDN (flagship H-Net) | 0.74M | **2.124** | 0.52 | 13.5K / 19.7K / 17.6K | 1.40 | 53 KB |
+| Grassmann r9 + GDN | 0.74M | 2.219 | 0.35 | 22.3K / 37.2K / 40.7K | 1.39 | 39 KB |
+| Grassmann r9 + Grassmann r10 | 0.73M | 2.234 | 0.28 | **33.8K / 50.6K / 52.1K** | 1.33 | **4.9 KB** |
+
+Speed: eager PyTorch, 1 thread, untrained weights, with training jobs on the other cores. Streaming decode used
+conv 1, because `SpaceHNetStream` carries no conv history.
+
+Prefill is 2 to 3x faster and training 1.5 to 1.9x, but quality drops by about 0.1 bpb. That is the gap between
+plain GDN d96 x 4 at 0.51M and d128 x 4 at 0.88M. The GDN encoder and decoder are where this H-Net's context lives:
+the no-mixing control above shows the main network adds no cross-word context. A Grassmann encoder sees only
+16 bytes. Decode per byte does not get faster, because the MACs per byte are similar and eager overhead dominates.
+
+**Numerical fix found here.** In an encoder without positions, repeated bytes give identical z, so the pair spans no
+plane. The paper's normalization p / max(|p|, eps) then turns float rounding into a random unit Plücker vector, and
+streaming decode disagreed with the parallel forward (`test_repeated_tokens_are_well_conditioned`). The mixer now
+normalizes by max(|p|, rel_eps |u| |v|, eps), with rel_eps 1e-3, and builds the fused path from the component of
+z_{t-D} orthogonal to z_t. All runs in this section use the fix. The earlier runs (ByteLM with learned positions;
+the H-Net main network over word patches) predate it.
+
+The fix does not change the earlier standalone result. Rerun with rel_eps, ByteLM Grassmann r10 per-offset at
+20 bytes / param scores 1.9948 held-out bpb (before: 1.9949), at 0.52 s / step on one thread.
+
+**Engine note.** On the Rust engine, GDN prefill already runs the linears 64 bytes at a time. Only the delta-rule
+state update is sequential, about 5% of a block's MACs at head size 64. So Grassmann's eager prefill speedup comes
+from removing a recurrence that is cheap on the engine and would shrink to a few percent there. Keep GDN for the
+per-byte layers.
