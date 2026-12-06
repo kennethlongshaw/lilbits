@@ -22,6 +22,8 @@ The same class builds the baselines:
     n_exp = 1                 a dense SwiGLU FFN in the middle (no router)
     n_mid > 1, max_loops = 1  a plain (unlooped) MoE stack
     recipe = False            naive looping: no boundary norm, no re-injection, no sandwich norms
+    loop_in = "adapter"       (v2) x = A[norm(x); e] + loop_emb[l] at every pass instead of norm(x) + e
+    per_expert = True         (v2) the hypernetwork emits a separate FiLM vector for every expert
 
 Training-time knobs set from outside: `hyper_on` (stage 3 turns the hypernetwork on) and `forward(..., bptt=k)`
 (only the last k loops keep gradients). `collect=True` returns the monitoring signals: residual RMS after every
@@ -53,7 +55,9 @@ def _uniform(*shape: int, fan_in: int) -> nn.Parameter:
 class LoopMoE(nn.Module):
     """Top-k MoE of SwiGLU experts (n_exp = 1: a dense SwiGLU), per-loop router bias, optional FiLM hypernetwork."""
 
-    def __init__(self, d: int, n_exp: int, hidden: int, k: int, max_loops: int, hyper: int = 0):
+    def __init__(
+        self, d: int, n_exp: int, hidden: int, k: int, max_loops: int, hyper: int = 0, per_expert: bool = False
+    ):
         super().__init__()
         self.E, self.f, self.k = n_exp, hidden, min(k, n_exp)
         self.w_gate = _uniform(n_exp, d, hidden, fan_in=d)
@@ -63,11 +67,11 @@ class LoopMoE(nn.Module):
             self.router = _lin(d, n_exp)
             self.router_loop = nn.Parameter(torch.zeros(max_loops, d))  # tells the router which pass it is on
             self.register_buffer("bias", torch.zeros(max_loops, n_exp))  # aux-loss-free balancing, per loop
-        self.hyper = hyper
+        self.hyper, self.per_expert = hyper, per_expert and n_exp > 1
         if hyper:
             self.hyp1 = _lin(d, hyper)
             self.hyp_loop = nn.Parameter(torch.randn(max_loops, hyper) * 0.5)
-            self.hyp2 = _lin(hyper, hidden)
+            self.hyp2 = _lin(hyper, hidden * (n_exp if self.per_expert else 1))  # per_expert: one s per expert
             nn.init.zeros_(self.hyp2.weight)  # s = 0 at init: the hypernetwork starts as a no-op
         self.loads: dict[int, torch.Tensor] = {}  # loop -> tokens per expert, from the last forward
 
@@ -109,7 +113,7 @@ class LoopMoE(nn.Module):
             xe = x[t]
             h = F.silu(xe @ self.w_gate[e]) * (xe @ self.w_up[e])
             if s is not None:
-                h = h * (1 + s[t])
+                h = h * (1 + (s[t].view(len(t), self.E, self.f)[:, e] if self.per_expert else s[t]))
             y.index_add_(0, t, (h @ self.w_down[e]) * wf[sl, None])
         if stats is not None:
             stats.setdefault("topk", []).append(idx.detach())
@@ -128,11 +132,11 @@ class LoopMoE(nn.Module):
 class MidBlock(nn.Module):
     """GDN + MoE. recipe=True: sandwich norms (pre and post each sublayer)."""
 
-    def __init__(self, d, heads, n_exp, hidden, k, max_loops, hyper, recipe):
+    def __init__(self, d, heads, n_exp, hidden, k, max_loops, hyper, recipe, per_expert=False):
         super().__init__()
         self.blk = StatefulBlock(d, heads, _lin, "gdn")
         del self.blk.mlp
-        self.moe = LoopMoE(d, n_exp, hidden, k, max_loops, hyper)
+        self.moe = LoopMoE(d, n_exp, hidden, k, max_loops, hyper, per_expert)
         self.recipe = recipe
         if recipe:
             self.post1, self.post2 = nn.RMSNorm(d), nn.RMSNorm(d)
@@ -159,19 +163,30 @@ class LoopedMoELM(nn.Module):
         hyper: int = 0,
         recipe: bool = True,
         vocab: int = 256,
+        loop_in: str = "norm_add",
+        per_expert: bool = False,
     ):
         super().__init__()
         self.embed = nn.Embedding(vocab, d)
         nn.init.normal_(self.embed.weight, std=0.02)
         self.first = StatefulBlock(d, heads, _lin, "gdn")
         self.mids = nn.ModuleList(
-            MidBlock(d, heads, n_exp, exp_hidden, k, max_loops, hyper, recipe) for _ in range(n_mid)
+            MidBlock(d, heads, n_exp, exp_hidden, k, max_loops, hyper, recipe, per_expert) for _ in range(n_mid)
         )
         self.last = StatefulBlock(d, heads, _lin, "gdn")
         self.norm = nn.RMSNorm(d)
         self.max_loops, self.recipe = max_loops, recipe
-        if recipe and max_loops > 1:
+        self.loop_in = loop_in if (recipe and max_loops > 1) else "none"
+        if self.loop_in == "norm_add":
             self.norm_in = nn.ModuleList(nn.RMSNorm(d) for _ in range(max_loops - 1))
+        elif self.loop_in == "adapter":
+            # Huginn-style: every pass (loop 0 too) reads [norm(state); e] through one learned adapter, initialized
+            # to state + e, plus a per-loop embedding on the hidden state so each pass runs a different function
+            self.norm_in = nn.RMSNorm(d)
+            self.adapter = _lin(2 * d, d)
+            with torch.no_grad():
+                self.adapter.weight.copy_(torch.cat([torch.eye(d), torch.eye(d)], 1))
+            self.loop_emb = nn.Parameter(torch.zeros(max_loops, d))
         self.hyper_on = hyper > 0
 
     def forward(
@@ -193,7 +208,10 @@ class LoopedMoELM(nn.Module):
         for l in range(R):
             with torch.no_grad() if l < n_free else nullcontext():
                 lm = min(l, self.max_loops - 1)
-                if l and self.recipe:
+                if self.loop_in == "adapter":
+                    x = self.adapter(torch.cat([self.norm_in(x) if l else torch.zeros_like(x), e], -1))
+                    x = x + self.loop_emb[lm]
+                elif l and self.loop_in == "norm_add":
                     x = self.norm_in[lm - 1](x) + e
                 ls = (st[1][l] if l < len(st[1]) else None) or [None] * len(self.mids)
                 new = []
@@ -229,6 +247,8 @@ class LoopedMoELM(nn.Module):
                 mid += m.router.weight.numel()
             if m.hyper and self.hyper_on:
                 mid += m.hyp1.weight.numel() + m.hyp2.weight.numel()
+            if self.loop_in == "adapter":
+                mid += self.adapter.weight.numel()
         return self.embed.weight.numel() + n(self.first) + n(self.last) + R * mid
 
     @torch.no_grad()
@@ -240,6 +260,28 @@ class LoopedMoELM(nn.Module):
             out.append(tok)
             logits, states, _, _ = self(tok, states, loops=loops)
         return torch.cat([prompt, *out], 1), states
+
+
+@torch.no_grad()
+def tie_into_loop(src: LoopedMoELM, dst: LoopedMoELM) -> None:
+    """Stage-A conversion: a plain MoE with n_mid unique GDN + MoE blocks (n_exp / n_mid experts each) becomes the
+    shared looped block. Embedding, first and last blocks are copied; the GDN mixer and norms are averaged over the
+    unique blocks; the experts (and their router rows) are concatenated, so no expert's weights are lost. The
+    looped model's new parts (adapter, loop embeddings, sandwich post-norms, hypernetwork) keep their no-op init."""
+    dst.embed.load_state_dict(src.embed.state_dict())
+    dst.first.load_state_dict(src.first.state_dict())
+    dst.last.load_state_dict(src.last.state_dict())
+    dst.norm.load_state_dict(src.norm.state_dict())
+    blk = dst.mids[0]
+    for name, p in blk.named_parameters():
+        if not name.startswith("moe."):  # GDN mixer, pre / post norms
+            p.copy_(torch.stack([dict(b.named_parameters())[name] for b in src.mids]).mean(0))
+    m = blk.moe
+    m.router_loop.copy_(torch.stack([b.moe.router_loop[0] for b in src.mids]).mean(0).expand_as(m.router_loop))
+    for w in ("w_gate", "w_up", "w_down"):
+        getattr(m, w).copy_(torch.cat([getattr(b.moe, w) for b in src.mids]))
+    m.router.weight.copy_(torch.cat([b.moe.router.weight for b in src.mids]))
+    m.bias.zero_()
 
 
 def routing_overlap(topk: list[torch.Tensor], n_mid: int) -> list[float]:

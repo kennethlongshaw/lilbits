@@ -36,11 +36,12 @@ from torch import nn
 
 from lilbits.corpus import CorpusBytes
 from lilbits.measure import Meter
-from lilbits.models.looped_moe import LoopedMoELM, routing_overlap
+from lilbits.models.looped_moe import LoopedMoELM, routing_overlap, tie_into_loop
 from lilbits.runner import Example, run
 
 ALL = ("lmoe_h", "lmoe", "lmoe_cold", "lmoe_naive", "moe", "dloop", "dloop_h", "dense")
-LOOPED = ("lmoe_h", "lmoe", "lmoe_cold", "lmoe_naive", "dloop", "dloop_h")
+V2 = ("lmoe2_h", "lmoe2_cold", "lmoe2_nohyp")
+LOOPED = ("lmoe_h", "lmoe", "lmoe_cold", "lmoe_naive", "dloop", "dloop_h", *V2)
 STAGED = ("lmoe_h", "lmoe", "dloop", "dloop_h")
 
 
@@ -56,6 +57,8 @@ def add_args(ap):
     ap.add_argument("--bptt", type=int, default=2, help="loops that keep gradients (the last ones)")
     ap.add_argument("--hyper", type=int, default=32, help="hypernetwork hidden width")
     ap.add_argument("--hyper-lr", type=float, default=0.2, help="hypernetwork lr multiplier")
+    ap.add_argument("--hyper2", type=int, default=16, help="v2 hypernetwork hidden width (per-expert output)")
+    ap.add_argument("--hyper2-lr", type=float, default=1.0, help="v2 hypernetwork lr multiplier")
     ap.add_argument("--freeze", type=float, default=0.1, help="share of all steps the base is frozen at stage C start")
     ap.add_argument("--stages", default="0.3,0.65", help="ends of stage A and B as shares of the steps")
     ap.add_argument("--z-weight", type=float, default=1e-3)
@@ -88,7 +91,18 @@ def _make(args, name: str, *, mid_hidden: int = 0, experts: int = 0, n_mid: int 
         return LoopedMoELM(a.d, a.heads, 1, mid_hidden, 1, a.loops, 1, a.hyper if name == "dloop_h" else 0)
     if name == "dense":
         return LoopedMoELM(a.d, a.heads, 1, int(a.d * 8 / 3) // 8 * 8, 1, 1, n_mid, 0, recipe=False)
+    if name in V2:  # v2: adapter loop input + loop embedding on the hidden state, per-expert FiLM at full lr
+        hyp = 0 if name == "lmoe2_nohyp" else a.hyper2
+        return LoopedMoELM(
+            a.d, a.heads, a.experts, a.exp_hidden, a.k, a.loops, 1, hyp, loop_in="adapter", per_expert=True
+        )
     raise ValueError(name)
+
+
+def _tie_source(args) -> LoopedMoELM:
+    """lmoe2_h's stage A: a plain MoE with 2 unique sandwich-norm blocks of experts / 2 experts each."""
+    a = args
+    return LoopedMoELM(a.d, a.heads, a.experts // 2, a.exp_hidden, a.k, 1, 2, 0, recipe=True)
 
 
 def matched(args) -> dict:
@@ -142,13 +156,21 @@ def train_fn(models, args, fab):
         src = CorpusBytes("train", args.seed, args.corpus)
         probe = CorpusBytes("test", 123, args.corpus).sample(4, args.seq)
         g = torch.Generator().manual_seed(args.seed + 17)
+        hyper_mult = args.hyper2_lr if name in V2 else args.hyper_lr
+
+        def make_opt(mod, hyper_mult=hyper_mult):
+            hyp = [p for n, p in mod.named_parameters() if ".hyp" in n]
+            base = [p for n, p in mod.named_parameters() if ".hyp" not in n]
+            groups = [{"params": base, "lr": args.lr, "mult": 1.0}]
+            if hyp:
+                groups.append({"params": hyp, "lr": args.lr * hyper_mult, "mult": hyper_mult})
+            o = torch.optim.AdamW(groups, lr=args.lr, betas=(0.9, 0.95), weight_decay=0.01)
+            return fab.setup(mod, o)
+
         hyp = [p for n, p in m.named_parameters() if ".hyp" in n]
-        base = [p for n, p in m.named_parameters() if ".hyp" not in n]
-        groups = [{"params": base, "lr": args.lr, "mult": 1.0}]
-        if hyp:
-            groups.append({"params": hyp, "lr": args.lr * args.hyper_lr, "mult": args.hyper_lr})
-        opt = torch.optim.AdamW(groups, lr=args.lr, betas=(0.9, 0.95), weight_decay=0.01)
-        wrapped, opt = fab.setup(m, opt)
+        tie_src = _tie_source(args) if name == "lmoe2_h" else None
+        cur = tie_src if tie_src is not None else m
+        wrapped, opt = make_opt(cur)
         n_warm, losses, mon = max(1, int(0.05 * steps)), [], []
         has_hyper = bool(hyp)
         with Meter() as mt:
@@ -159,7 +181,14 @@ def train_fn(models, args, fab):
                     else 0.1 + 0.45 * (1 + math.cos(math.pi * (step - n_warm) / max(1, steps - n_warm)))
                 )
                 frozen = False
-                if name in STAGED:
+                if tie_src is not None and step == a_end:  # stage A done: tie the plain MoE into the loop
+                    tie_into_loop(tie_src, m)
+                    cur, tie_src = m, None
+                    wrapped, opt = make_opt(m)
+                if name == "lmoe2_h":
+                    loops = 1 if step < a_end else int(torch.randint(1, args.loops + 1, (1,), generator=g))
+                    bptt = args.bptt
+                elif name in STAGED:
                     stage = "A" if step < a_end else "B" if step < b_end else "C"
                     m.hyper_on = has_hyper and stage == "C"
                     frozen = has_hyper and stage == "C" and step < b_end + round(args.freeze * steps)
@@ -174,16 +203,16 @@ def train_fn(models, args, fab):
                 for grp in opt.param_groups:
                     grp["lr"] = 0.0 if (frozen and grp["mult"] == 1.0) else args.lr * f * grp["mult"]
                 x = fab.to_device(src.sample(args.batch, args.seq))
-                loss, info = m.loss(x, loops=loops, bptt=bptt, z_weight=args.z_weight)
+                loss, info = cur.loss(x, loops=loops, bptt=bptt, z_weight=args.z_weight)
                 opt.zero_grad(set_to_none=True)
                 fab.backward(loss)
                 fab.clip_gradients(wrapped, opt, max_norm=1.0)
                 opt.step()
-                for moe in m.moes():
+                for moe in cur.moes():
                     moe.update_bias(args.bias_gamma)
                 losses.append(info["ce"])
                 if (step + 1) % max(1, steps // 10) == 0 or step == steps - 1:
-                    mon.append({"step": step + 1, **monitor(m, probe)})
+                    mon.append({"step": step + 1, **monitor(cur, probe)})
                     print(name, step + 1, f"ce {sum(losses[-50:]) / len(losses[-50:]):.3f}", mon[-1], flush=True)
         m.hyper_on = has_hyper
         span = max(1, len(losses) // 10)

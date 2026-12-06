@@ -66,3 +66,32 @@ def test_routing_overlap():
     a = torch.tensor([[0, 1], [2, 3]])
     assert routing_overlap([a, a.clone()], 1) == [1.0]
     assert routing_overlap([a, torch.tensor([[2, 3], [0, 1]])], 1) == [0.0]
+
+
+def test_v2_adapter_and_per_expert_film_start_as_noop_and_decode():
+    m = _model(loop_in="adapter", per_expert=True)
+    m.eval()
+    x = torch.randint(0, 256, (1, 12))
+    with torch.no_grad():
+        on = m(x)[0]
+        m.hyper_on = False
+        assert torch.equal(on, m(x)[0])
+        m.hyper_on = True
+    gen, _ = m.generate(x[:, :5], 8)
+    with torch.no_grad():
+        logits = m(gen[:, :-1])[0]
+    assert torch.equal(logits[:, 4:].argmax(-1), gen[:, 5:])
+
+
+def test_tie_into_loop_keeps_every_expert():
+    from lilbits.models.looped_moe import tie_into_loop
+
+    src = _model(n_exp=2, n_mid=2, max_loops=1, hyper=0)
+    dst = _model(n_exp=4, loop_in="adapter", per_expert=True)
+    tie_into_loop(src, dst)
+    m = dst.mids[0].moe
+    assert torch.equal(m.w_up[:2], src.mids[0].moe.w_up) and torch.equal(m.w_up[2:], src.mids[1].moe.w_up)
+    assert torch.equal(m.router.weight[2:], src.mids[1].moe.router.weight)
+    assert torch.equal(dst.first.mlp.up.weight, src.first.mlp.up.weight)
+    avg = (src.mids[0].blk.mixer.q.weight + src.mids[1].blk.mixer.q.weight) / 2
+    assert torch.allclose(dst.mids[0].blk.mixer.q.weight, avg)
