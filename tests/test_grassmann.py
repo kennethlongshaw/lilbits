@@ -162,3 +162,22 @@ def test_cached_bilinear_form_follows_weight_updates():
     ref = GrassmannMixer(16, rank=5, offsets=(1, 2), per_offset=True, reference=True).eval()
     ref.load_state_dict(mix.state_dict())
     torch.testing.assert_close(b, ref(x).detach())
+
+
+def test_repeated_tokens_are_well_conditioned():
+    """Identical inputs at t - D and t give parallel z: the pair adds nothing, and stepwise decode equals the
+    parallel forward (the paper's absolute eps turns rounding noise into a random unit Plücker vector there)."""
+    torch.manual_seed(0)
+    mix = GrassmannMixer(16, rank=5, offsets=(1, 2), per_offset=True).eval()
+    ref = GrassmannMixer(16, rank=5, offsets=(1, 2), per_offset=True, reference=True).eval()
+    ref.load_state_dict(mix.state_dict())
+    v = torch.randn(16)
+    x = torch.stack([v, v, torch.randn(16), v, v, v])[None]
+    with torch.no_grad():
+        full = mix(x)
+        st, outs = None, []
+        for t in range(6):
+            o, st = mix(x[:, t : t + 1], st, return_state=True)
+            outs.append(o)
+        torch.testing.assert_close(torch.cat(outs, 1), full, atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(ref(x), full, atol=1e-4, rtol=1e-4)

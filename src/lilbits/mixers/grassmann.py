@@ -44,6 +44,7 @@ class GrassmannMixer(nn.Module):
         rank: int = 32,
         offsets: tuple[int, ...] = PAPER_OFFSETS,
         eps: float = 1e-6,
+        rel_eps: float = 1e-3,
         future: bool = False,
         reference: bool = False,
         per_offset: bool = False,
@@ -51,6 +52,10 @@ class GrassmannMixer(nn.Module):
         super().__init__()
         assert rank >= 2 and offsets and min(offsets) >= 1
         self.rank, self.offsets, self.eps, self.future = rank, tuple(offsets), eps, future
+        # |p| is normalized by max(|p|, rel_eps |u| |v|, eps): the paper's plain eps makes nearly parallel pairs
+        # (repeated bytes give identical z) ill-conditioned, so float rounding picks a random unit Plücker vector.
+        # With rel_eps, pairs within ~rel_eps radians of parallel fade to 0 instead.
+        self.rel_eps = rel_eps
         self.reference = reference  # True: the paper's explicit per-offset Plücker vectors (slow, for checking)
         self.K = max(self.offsets)
         self.red = nn.Linear(d_model, rank)
@@ -90,7 +95,8 @@ class GrassmannMixer(nn.Module):
         ps, cnt = [], z.new_zeros(z.shape[1])
         for other, valid in pairs:
             p = plucker(z, other, self.iu, self.ju) if self.future else plucker(other, z, self.iu, self.ju)
-            ps.append(p / p.norm(dim=-1, keepdim=True).clamp_min(self.eps) * valid[:, None])
+            floor = (self.rel_eps * other.norm(dim=-1, keepdim=True) * z.norm(dim=-1, keepdim=True)).clamp_min(self.eps)
+            ps.append(p / torch.maximum(p.norm(dim=-1, keepdim=True), floor) * valid[:, None])
             cnt = cnt + valid
         if self.per_offset:  # project each offset with its own W, average, one bias
             Ws = [self.plu.weight, *self.plu_extra]
@@ -116,15 +122,20 @@ class GrassmannMixer(nn.Module):
 
     def fused(self, z: torch.Tensor, state=None) -> tuple[torch.Tensor, tuple]:
         """Same g_t as features(z) without materializing a Plücker vector per offset. Every pair shares z_t, so
-        mean_D c_D p(z_{t-D}, z_t) = p(u_t, z_t) with u_t = sum_D c_D z_{t-D}, c_D = valid / (|p_D| n_t); the
-        norms come from Lagrange's identity |p(u, v)|^2 = |u|^2 |v|^2 - (u.v)^2. Then W_plu p(u, z) = the bilinear
+        mean_D c_D p(z_{t-D}, z_t) = p(u_t, z_t) with u_t = sum_D c_D w_D, c_D = valid / (|p_D| n_t) and w_D the part
+        of z_{t-D} orthogonal to z_t (the same plane, so the same p; it keeps near-parallel pairs from cancelling
+        catastrophically), and |p_D| = |w_D| |z_t|. Then W_plu p(u, z) = the bilinear
         form u^T A z with A the antisymmetric (r, r, d) expansion of W_plu: one (r^2 x d) matmul per token.
         per_offset: one u per offset and one A per offset, (n_offsets r^2 x d)."""
         other, valid, new_state = self._stacked(z, state)  # (B, T, m, r), (T, m)
         zz = (z * z).sum(-1, keepdim=True)  # (B, T, 1)
-        n2 = (other * other).sum(-1) * zz - torch.einsum("btmr,btr->btm", other, z) ** 2
-        c = valid / valid.sum(-1, keepdim=True).clamp_min(1) / n2.clamp_min(self.eps**2).sqrt()  # max(|p|, eps)
-        u = other * (-c if self.future else c)[..., None]  # p(z, w) = -p(w, z)
+        proj = torch.einsum("btmr,btr->btm", other, z) / zz.clamp_min(self.eps**2)
+        w = other - proj[..., None] * z[..., None, :]  # component orthogonal to z_t
+        zn = zz.sqrt()
+        pn = w.norm(dim=-1) * zn  # |p(z_{t-D}, z_t)|
+        floor = (self.rel_eps * other.norm(dim=-1) * zn).clamp_min(self.eps)
+        c = valid / valid.sum(-1, keepdim=True).clamp_min(1) / torch.maximum(pn, floor)
+        u = w * (-c if self.future else c)[..., None]  # p(z, w) = -p(w, z)
         if not self.per_offset:
             u = u.sum(-2, keepdim=True)
         g = (u.unsqueeze(-1) * z[..., None, None, :]).flatten(-3) @ self._bilinear().t() + self.plu.bias

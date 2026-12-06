@@ -52,6 +52,10 @@ class SpaceHNetConfig:
     main_rank: int = 10
     main_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
     main_per_offset: bool = True
+    # encoder / decoder mixer (per byte): "gdn" or "grassmann" (byte offsets; per-offset projections)
+    outer_mixer: str = "gdn"
+    outer_rank: int = 8
+    outer_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -108,7 +112,7 @@ class SpaceHNet(nn.Module):
         do, dm = cfg.d_outer, cfg.d_main
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
-        self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer, cfg.conv_size)
+        self.encoder = self._outer_stack(cfg.n_enc)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
         if cfg.main_mixer == "grassmann":
@@ -122,8 +126,16 @@ class SpaceHNet(nn.Module):
         self.n_down = nn.RMSNorm(dm)
         self.down = nn.Linear(dm, do, bias=False)
         self.residual = nn.Linear(do, do, bias=False)
-        self.decoder = _gdn_stack(cfg.n_dec, do, cfg.heads_outer, cfg.conv_size)
+        self.decoder = self._outer_stack(cfg.n_dec)
         self.norm = nn.RMSNorm(do)
+
+    def _outer_stack(self, n: int) -> nn.ModuleList:
+        cfg = self.cfg
+        if cfg.outer_mixer == "grassmann":
+            return nn.ModuleList(GrassmannBlock(cfg.d_outer, cfg.outer_rank, cfg.outer_offsets, True) for _ in range(n))
+        if cfg.outer_mixer != "gdn":
+            raise ValueError(f"outer_mixer must be gdn or grassmann, not {cfg.outer_mixer!r}")
+        return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.conv_size)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         return boundaries(x, self.cfg.align, self.cfg.max_patch)

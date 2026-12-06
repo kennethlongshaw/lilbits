@@ -121,6 +121,8 @@ def cmd_train(a) -> None:
         )  # fmt: skip
         cfg["corpus"] = a.corpus
         cfg["conv_size"] = a.conv_size
+        if a.outer_mixer != "gdn":
+            cfg.update(outer_mixer=a.outer_mixer, outer_rank=a.outer_rank)
         if a.main_mixer != "gdn":
             cfg.update(main_mixer=a.main_mixer, main_rank=a.main_rank, main_per_offset=not a.main_shared)
         ck = None
@@ -215,6 +217,8 @@ def describe(cfg: dict) -> str:
     if cfg["arch"] == "plain":
         return f"plain GDN d{cfg['d']} x{cfg['layers']}, {cfg['heads']} heads{conv}"
     main = ""
+    if cfg.get("outer_mixer", "gdn") == "grassmann":
+        conv = f" (enc / dec Grassmann r{cfg['outer_rank']})" + conv
     if cfg.get("main_mixer", "gdn") == "grassmann":
         main = f" Grassmann r{cfg['main_rank']}" + ("" if cfg.get("main_per_offset", True) else " shared")
     return (
@@ -332,6 +336,8 @@ def main() -> None:
                    help="causal depthwise conv on GDN q/k/v (1: off); history is kept in decode state")  # fmt: skip
     t.add_argument("--main-mixer", choices=["gdn", "grassmann"], default="gdn", help="hnet: main network mixer")
     t.add_argument("--main-rank", type=int, default=10, help="hnet grassmann main: rank r")
+    t.add_argument("--outer-mixer", choices=["gdn", "grassmann"], default="gdn", help="hnet: encoder / decoder mixer")
+    t.add_argument("--outer-rank", type=int, default=8, help="hnet grassmann encoder / decoder: rank r")
     t.add_argument("--main-shared", action="store_true", help="hnet grassmann main: one Plücker projection (paper)")
     t.add_argument("--steps", type=int, default=3000)
     t.add_argument("--batch", type=int, default=16)

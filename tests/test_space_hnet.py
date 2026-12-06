@@ -180,11 +180,12 @@ def test_conv4_engine_matches_torch(kind, tmp_path):
         assert out == prompt.encode() + ref_2 + b"\n"
 
 
-@pytest.mark.parametrize("align", ["end", "start"])
-def test_grassmann_main_stream_matches_parallel_and_is_causal(align):
+@pytest.mark.parametrize("align, outer", [("end", "gdn"), ("start", "gdn"), ("start", "grassmann")])
+def test_grassmann_main_stream_matches_parallel_and_is_causal(align, outer):
     torch.manual_seed(0)
     cfg = SpaceHNetConfig(d_outer=32, d_main=48, heads_outer=2, n_enc=1, n_main=2, n_dec=1, align=align, max_patch=8,
-                          main_mixer="grassmann", main_rank=6, main_offsets=(1, 2, 4))  # fmt: skip
+                          main_mixer="grassmann", main_rank=6, main_offsets=(1, 2, 4), outer_mixer=outer,
+                          outer_rank=5, outer_offsets=(1, 3))  # fmt: skip
     m = SpaceHNet(cfg).eval()
     x = toks(80)
     with torch.no_grad():
