@@ -53,6 +53,12 @@ SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
          "10m_h2": {"d_outer": 128, "d_main": 320, "n_main": 2, "n_main_dec": 2, "heads_outer": 4, "heads_main": 5,
                     "inner_layers": 3, "d_inner": 288, "heads_inner": 6, "inner_ratio": 3.0}}
 SIZES["10m_h2_noskip"] = {**SIZES["10m_h2"], "chunk_skip": False}  # no word-level skip around the inner network
+# 2-stage fixes, screened at 1,000 steps (all ~10M params, <= 2.14 MMAC / byte vs the 10m's 2.47)
+SIZES["10m_h2_r2"] = {**SIZES["10m_h2"], "inner_ratio": 2.0}  # chunks of ~2 words: 2.14 MMAC / byte
+SIZES["10m_h2_wide"] = {**SIZES["10m_h2"], "n_main": 1, "n_main_dec": 1, "inner_layers": 4, "d_inner": 352,
+                        "heads_inner": 11}  # thin word level, wide inner: 10.65M, 1.78
+SIZES["10m_h2_w256"] = {**SIZES["10m_h2"], "d_main": 256, "heads_main": 4, "n_main": 2, "n_main_dec": 1,
+                        "inner_layers": 4, "d_inner": 384, "heads_inner": 6}  # 11.64M, 1.81
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
 # the 10M model trains at ~1.5 MB/s on an RTX 4090 vs ~0.2 MB/s in fp32 eager with 8 KB steps
 FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 65536}  # 4 x 64 KB micro-batches
@@ -147,7 +153,8 @@ def make_opt(model, hp: dict):
     mu = [q for n, q in model.named_parameters() if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b")]
     ids = {id(q) for q in mu}
     rest = [q for q in model.parameters() if id(q) not in ids]
-    return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp["wd"]),
+    return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp["wd"], compile_ns=bool(hp.get("compile")),
+                                 cuda_graph=bool(hp.get("compile"))),
                     torch.optim.AdamW(rest, lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True))
 
 

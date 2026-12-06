@@ -1,0 +1,7 @@
+AdamW fused, all params                             0.33 ms / step
+Muon per-matrix loop + AdamW rest                  87.02 ms / step
+Muon batched + AdamW rest                          11.85 ms / step
+Muon batched, compiled NS + AdamW rest              6.43 ms / step
+Muon CUDA graph + AdamW rest                        4.03 ms / step
+Muon CUDA graph, compiled NS + AdamW rest           3.18 ms / step
+DONE
