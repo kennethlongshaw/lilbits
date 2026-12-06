@@ -55,6 +55,18 @@ class SpaceHNetConfig:
     # boundary where p_t >= 0.5 (still cut every max_patch bytes), H-Net's ratio loss pulling the boundary rate to
     # 1 / target_ratio, and the main network's outputs EMA-smoothed with p over patches and scaled by the boundary
     # confidence (straight-through), so the router gets gradient from the next-byte loss.
+    # inner_layers > 0: a 2-stage hierarchy. The main network becomes an H-Net level of its own over the patches:
+    # n_main GDN blocks (d_main) as its encoder, a learned router (H-Net dynamic chunking, ratio loss towards
+    # inner_ratio patches per chunk, EMA smoothing, STE confidence) merging patches into chunks, inner_layers GDN
+    # blocks (d_inner) once per chunk, then n_main_dec blocks (d_main) as its decoder. Torch only.
+    inner_layers: int = 0
+    d_inner: int = 512
+    heads_inner: int = 8
+    n_main_dec: int = 2
+    inner_ratio: float = 3.0
+    inner_ratio_weight: float = 0.3
+    chunk_skip: bool = True  # False: no linear skip from the word encoder around the inner network (words get only
+    # their chunk's output, so the chunks carry everything; the byte-level skip stays)
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -95,6 +107,45 @@ def ema_scan(z: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
     return u.to(dt)
 
 
+def _pad_len(n: int, T: int) -> int:
+    q = max(16, T // 16)
+    return -(-n // q) * q
+
+
+class ChunkLevel(nn.Module):
+    """One learned H-Net level over a (B, n, d) sequence: router on the input, merge each chunk into its first
+    position, inner blocks (d_inner) once per chunk, EMA-smoothed outputs copied back over the chunk (STE confidence),
+    added to the input. `valid` (B, n) marks real positions (padding after them gets no boundaries)."""
+
+    def __init__(self, d: int, d_inner: int, heads: int, n_inner: int, conv_size: int, target: float,
+                 skip: bool = True):
+        super().__init__()
+        self.router = DynamicChunker(d)
+        self.n_up, self.up = nn.RMSNorm(d), nn.Linear(d, d_inner, bias=False)
+        self.inner = _gdn_stack(n_inner, d_inner, heads, conv_size)
+        self.n_down, self.down = nn.RMSNorm(d_inner), nn.Linear(d_inner, d, bias=False)
+        self.residual = nn.Linear(d, d, bias=False) if skip else None
+        self.target = target
+
+    def forward(self, h: torch.Tensor, valid: torch.Tensor) -> tuple[torch.Tensor, dict]:
+        B, n, _ = h.shape
+        p, b = self.router.route(h.float())
+        b = b & valid
+        cid = b.long().cumsum(1) - 1
+        m = _pad_len(int(cid.max()) + 1, n)
+        slot = torch.where(b, cid, torch.full_like(cid, m))
+        hc = h.new_zeros(B, m + 1, h.shape[-1]).scatter(1, slot[..., None].expand_as(h), h)[:, :m]
+        z, _ = _run(self.inner, self.up(self.n_up(hc)), None)
+        zd = ema_scan(self.down(self.n_down(z)), p.new_zeros(B, m + 1).scatter(1, slot, p)[:, :m])
+        y = zd.gather(1, cid[..., None].expand(B, n, zd.shape[-1]))
+        conf = torch.where(b, p, 1 - p)
+        y = y * (conf + (1 - conf).detach()).to(y.dtype)[..., None]
+        v = valid.float()
+        Fr, G, N = (b.float() * v).sum() / v.sum(), (p * v).sum() / v.sum(), self.target
+        ratio = N / (N - 1) * ((N - 1) * Fr * G + (1 - Fr) * (1 - G))
+        return (y if self.residual is None else y + self.residual(h)), {"ratio_loss": ratio, "patches_per_chunk": (v.sum() / b.sum()).item()}
+
+
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
     states = states or [None] * len(blocks)
     new = []
@@ -123,6 +174,11 @@ class SpaceHNet(nn.Module):
         if cfg.patching not in ("space", "learned"):
             raise ValueError(f"patching must be space or learned, not {cfg.patching!r}")
         self.router = DynamicChunker(do) if cfg.patching == "learned" else None
+        self.level2 = None
+        if cfg.inner_layers:
+            self.level2 = ChunkLevel(dm, cfg.d_inner, cfg.heads_inner, cfg.inner_layers, cfg.conv_size, cfg.inner_ratio,
+                                     cfg.chunk_skip)
+            self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         return boundaries(x, self.cfg.align, self.cfg.max_patch)
@@ -150,8 +206,13 @@ class SpaceHNet(nn.Module):
         z, _ = _run(self.main, u, None)
         for _ in range(self.cfg.main_loops - 1):
             z, _ = _run(self.main, z + u, None)
-        zd = self.down(self.n_down(z))
         st = {"bytes_per_patch": b.numel() / b.sum().item()}
+        if self.level2 is not None:  # patches -> learned chunks -> patches
+            valid = torch.arange(n, device=x.device)[None] < b.sum(1, keepdim=True)
+            z, st2 = self.level2(z, valid)
+            z, _ = _run(self.main_dec, z, None)
+            st["ratio_loss2"], st["patches_per_chunk"] = st2["ratio_loss"], st2["patches_per_chunk"]
+        zd = self.down(self.n_down(z))
         if p is not None:  # smooth over patches with each patch's boundary prob (padding patches: p 0, after the real)
             pc = p.new_zeros(B, n + 1).scatter(1, slot, p)[:, :n]
             zd = ema_scan(zd, pc)
@@ -171,6 +232,9 @@ class SpaceHNet(nn.Module):
         if "ratio_loss" in st:  # adds the ratio loss's gradient, not its value: the returned loss stays pure CE
             r = st["ratio_loss"]
             ce = ce + self.cfg.ratio_weight * (r - r.detach())
+        if "ratio_loss2" in st:
+            r = st["ratio_loss2"]
+            ce = ce + self.cfg.inner_ratio_weight * (r - r.detach())
         return ce, st
 
     def macs_per_byte(self, bytes_per_patch: float) -> float:
@@ -181,6 +245,10 @@ class SpaceHNet(nn.Module):
 
         outer = lin(self.encoder) + lin(self.decoder) + lin(self.residual) + 256 * self.cfg.d_outer
         patch = lin(self.main) * self.cfg.main_loops + lin(self.up) + lin(self.down)
+        if self.level2 is not None:  # inner network per chunk at inner_ratio patches per chunk (the ratio-loss target)
+            l2 = self.level2
+            patch += lin(self.main_dec) + lin(l2.router) + (lin(l2.residual) if l2.residual is not None else 0)
+            patch += (lin(l2.inner) + lin(l2.up) + lin(l2.down)) / self.cfg.inner_ratio
         return outer + patch / bytes_per_patch
 
 
@@ -195,7 +263,7 @@ class SpaceHNetStream:
     boundaries, decided from the bytes seen so far (the same rule as training)."""
 
     def __init__(self, model: SpaceHNet):
-        if model.cfg.patching != "space":
+        if model.cfg.patching != "space" or model.cfg.inner_layers:
             raise ValueError("SpaceHNetStream decodes the space rule only: use patching='space'")
         if model.cfg.main_loops > 1:
             raise ValueError("SpaceHNetStream runs the main network once per patch: use main_loops=1")

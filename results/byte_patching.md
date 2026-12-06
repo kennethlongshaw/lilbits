@@ -82,6 +82,25 @@ Full-test bpb from `22_agent_pipeline.py testbpb` (bf16, state reset per window)
 |---|---|---|---|---|---|---|
 | space rule | 1.411 | 1.403 | 0.825 | 5.96 / 6.57 | 2.47 | 43 min |
 | learned | **1.332** | **1.321** | **0.739** | 3.41 / 3.00 | 3.68 (+49%) | 65 min |
+| learned, ratio weight 0.3 | 1.439 | 1.431 | 0.849 | 5.09 / 4.47 | 2.77 (+12%) | 54 min |
 
 The router did not hold the 5.9 target: it settled at ~3.4 bytes per patch, so the main network runs 1.75x as often.
-The -0.08 bpb is therefore not at equal compute; torch only (the Rust engine decodes the space rule).
+The -0.08 bpb is therefore not at equal compute; torch only (the Rust engine decodes the space rule). Held near the
+space rate (ratio weight 0.3, 10x: 5.1 bytes per patch, still +12% MACs), learned chunking is worse than the space rule
+(+0.028 WikiText, +0.024 Hermes): at this scale the gain came from running the main network more often, not from
+better boundaries.
+
+### 2-stage: space patches, then a learned H-Net level over them (param-matched, 2026-12-06)
+
+`--size 10m_h2`: byte level as the 10M (enc 1x128 / dec 3x128, space rule); the main network becomes word encoder
+2x320 -> learned router (ratio loss 0.3, target 3 patches per chunk) -> inner 3x288 once per chunk -> word decoder 2x320,
+with skips at both levels. 10.07M params (10m: 10.32M), same data, seed and recipe. Run: `runs/10m_h2`.
+
+| model | WikiText 4 KB | WikiText 16 KB | Hermes FC | patches / chunk | MMAC / byte | train time | peak VRAM |
+|---|---|---|---|---|---|---|---|
+| space 10M (1 stage) | **1.411** | **1.403** | **0.825** | - | 2.47 | 43 min | - |
+| 2-stage | 1.467 | 1.460 | 0.974 | ~3.1 | 2.05 (-17%) | 46 min | 8.1 GiB |
+
+The router held its target (~3 words per chunk), but the 2-stage model is worse (+0.056 WikiText, +0.15 Hermes) at
+17% less compute per byte. Hermes (JSON, names, arguments) suffers most: exact tokens matter there, and merged chunks
+of ~3 words lose them.

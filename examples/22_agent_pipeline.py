@@ -46,7 +46,13 @@ from lilbits.measure import Meter  # noqa: E402
 ARCH = "hnet"
 # model sizes: "x2" doubles the 0.74M base in the main network (once per patch), so per-byte cost is unchanged
 SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
-         "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5}}
+         "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5},
+         # 2-stage at the 10m's parameter count: space patches, then a learned H-Net level over them (main 2 + 2
+         # blocks at d 320 around it, inner 3 x d 288 once per ~3 patches); 10.07M params, 2.05 MMAC / byte (10m:
+         # 10.32M, 2.47), torch only
+         "10m_h2": {"d_outer": 128, "d_main": 320, "n_main": 2, "n_main_dec": 2, "heads_outer": 4, "heads_main": 5,
+                    "inner_layers": 3, "d_inner": 288, "heads_inner": 6, "inner_ratio": 3.0}}
+SIZES["10m_h2_noskip"] = {**SIZES["10m_h2"], "chunk_skip": False}  # no word-level skip around the inner network
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
 # the 10M model trains at ~1.5 MB/s on an RTX 4090 vs ~0.2 MB/s in fp32 eager with 8 KB steps
 FAST = {"bf16": True, "compile": True, "bytes_per_step": 262144, "micro_bytes": 65536}  # 4 x 64 KB micro-batches
@@ -114,11 +120,59 @@ def stage_data(dev: str, tools: bool = False) -> dict:
     return d
 
 
+class MultiOpt:
+    """Several optimizers stepped as one; param_groups spans all (the lr schedule sets every group)."""
+
+    def __init__(self, *opts):
+        self.opts = opts
+        self.param_groups = [g for o in opts for g in o.param_groups]
+
+    def zero_grad(self, set_to_none: bool = True):
+        for o in self.opts:
+            o.zero_grad(set_to_none=set_to_none)
+
+    def step(self):
+        for o in self.opts:
+            o.step()
+
+
+def make_opt(model, hp: dict):
+    """AdamW, or with hp optim "muon_ds" lilbits' DeepSeek-V4 Muon (RMS-matched to AdamW, so the same lr) for the
+    2D weight matrices of the blocks and projections (q k v o, SwiGLU, up / down / residual) and AdamW for the rest
+    (byte embedding / tied head, norms, GDN a / b gate rows, decay params, convs)."""
+    if hp.get("optim", "adamw") == "adamw":
+        return torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True)
+    from lilbits.training.optim import DeepSeekMuon
+
+    mu = [q for n, q in model.named_parameters() if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b")]
+    ids = {id(q) for q in mu}
+    rest = [q for q in model.parameters() if id(q) not in ids]
+    return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp["wd"]),
+                    torch.optim.AdamW(rest, lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True))
+
+
+def opt_cost(opt) -> dict:
+    """Optimizer state memory (MiB) and, for Muon, Newton-Schulz FLOPs per step (per matrix, short side m, long n:
+    each iteration X X^T 2m^2n, A A 2m^3, B X 2m^2n); the step time is sampled per log row (opt_ms)."""
+    opts = opt.opts if isinstance(opt, MultiOpt) else (opt,)
+    state = sum(t.numel() * t.element_size() for o in opts for st in o.state.values() for t in st.values()
+                if torch.is_tensor(t))  # fmt: skip
+    ns = 0
+    for o in opts:
+        if type(o).__name__ == "DeepSeekMuon":
+            for grp in o.param_groups:
+                its = grp["fast_steps"] + grp["stable_steps"]
+                for q in grp["params"]:
+                    m, n = sorted(q.shape)
+                    ns += its * (4 * m * m * n + 2 * m**3)
+    return {"opt_state_mib": state / 2**20, "opt_ns_gflop_per_step": ns / 1e9}
+
+
 def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: bool = False) -> dict:
     """Next-byte training on WikiText + world prose rows (prose_frac), each step's window drawn from hp windows at a
     fixed byte budget per step; cosine lr from hp lr."""
     dev = ex20.device()
-    opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True)
+    opt = make_opt(model, hp)
     loss_fn = lambda x: ex20.fl.loss_fn(model, x)[0]
     if hp.get("micro_bytes"):  # cap the caching allocator below the card: WSL would spill to host RAM, not OOM
         torch.cuda.set_per_process_memory_fraction(0.75)
@@ -172,22 +226,34 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                 lm.backward()
                 loss = loss + lm.detach()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            timed = step % log_every == 0 or step == steps
+            if timed:  # optimizer step time, sampled on log steps only (the syncs would slow every step)
+                torch.cuda.synchronize()
+                t_opt = time.perf_counter()
             opt.step()
+            if timed:
+                torch.cuda.synchronize()
+                opt_ms = (time.perf_counter() - t_opt) * 1e3
             losses.append(loss.detach())
             if not math.isfinite(float(loss)) and hp.get("stop_on_nan"):
                 break
-            if step % log_every == 0 or step == steps:
+            if timed:
                 row = {"step": step, "train_bpb": torch.stack(losses).mean().item() / math.log(2),
-                       "s": time.perf_counter() - t0}  # fmt: skip
-                if getattr(getattr(model, "cfg", None), "patching", "space") == "learned":
+                       "s": time.perf_counter() - t0, "opt_ms": round(opt_ms, 2)}  # fmt: skip
+                mc = getattr(model, "cfg", None)
+                if getattr(mc, "patching", "space") == "learned" or getattr(mc, "inner_layers", 0):
                     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
-                        row["bytes_per_patch"] = round(model(xm[:4, :-1])[1]["bytes_per_patch"], 2)
+                        st = model(xm[:4, :-1])[1]
+                    row["bytes_per_patch"] = round(st["bytes_per_patch"], 2)
+                    if "patches_per_chunk" in st:
+                        row["patches_per_chunk"] = round(st["patches_per_chunk"], 2)
                 log.append(row)
                 print(json.dumps(row), flush=True)
                 losses = []
         torch.cuda.synchronize()
     rec = ex20.stage_record(mt, pw, steps * hp["bytes_per_step"], 0.0)
     rec["peak_vram_mib"] = torch.cuda.max_memory_allocated() / 2**20
+    rec.update(opt_cost(opt))
     return {**rec, "steps": steps, "log": log}
 
 
@@ -206,6 +272,8 @@ def cmd_pretrain(a) -> dict:
     cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS, **SIZES[getattr(a, "size", "base")]}
     if getattr(a, "patching", "space") != "space":  # H-Net's learned chunking (torch only: no engine export)
         cfg["patching"] = a.patching
+        if getattr(a, "ratio_weight", 0):
+            cfg["ratio_weight"] = a.ratio_weight
     S1 = {**globals()["S1"], **(FAST if getattr(a, "fast", False) else {})}
     if getattr(a, "bytes_per_param", 0):
         S1["bytes_per_param"] = a.bytes_per_param
@@ -215,6 +283,8 @@ def cmd_pretrain(a) -> dict:
         S1 = {**S1, **LENGTH_CURRICULUM}
     if getattr(a, "tools_frac", 0):  # rows of tool-calling conversations, taken from the WikiText share
         S1["tools_frac"] = a.tools_frac
+    if getattr(a, "optim", "adamw") != "adamw":
+        S1["optim"] = a.optim
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
@@ -230,7 +300,8 @@ def cmd_pretrain(a) -> dict:
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": steps, "log": rec["log"]}, a.out)
     print(json.dumps({"stage": 1, **res, "wall_s": rec["wall_s"], "gpu_kj": rec["gpu_energy_kj"],
-                      "peak_vram_mib": rec["peak_vram_mib"]}), flush=True)  # fmt: skip
+                      "peak_vram_mib": rec["peak_vram_mib"], "opt_state_mib": rec["opt_state_mib"],
+                      "opt_ns_gflop_per_step": rec["opt_ns_gflop_per_step"]}), flush=True)  # fmt: skip
     return res
 
 
@@ -974,6 +1045,9 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=0)
     p.add_argument("--patching", choices=("space", "learned"), default="space",
                    help="learned: H-Net dynamic chunking (router + ratio loss + smoothing) instead of the space rule")
+    p.add_argument("--ratio-weight", type=float, default=0, help="with --patching learned (default 0.03)")
+    p.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw",
+                   help="muon_ds: DeepSeek-V4 Muon on the 2D block matrices, AdamW on the rest")
     m = sub.add_parser("midtrain", help="stage 2")
     m.add_argument("src")
     m.add_argument("out")
