@@ -1,0 +1,5 @@
+{"context": 512, "dense_ms": 0.1391121650021887, "msa_ms": 0.2618803650011614, "qsa_ms": 0.3258605400014858, "dense_kv_bytes_fp16": 98304, "msa_index_bytes_fp16": 32768, "qsa_index_bytes_fp16": 8448}
+{"context": 2048, "dense_ms": 0.218358970000736, "msa_ms": 0.30668710000099964, "qsa_ms": 0.3312194750014896, "dense_kv_bytes_fp16": 393216, "msa_index_bytes_fp16": 131072, "qsa_index_bytes_fp16": 33024}
+{"context": 8192, "dense_ms": 0.46960206499989, "msa_ms": 0.4349420549988281, "qsa_ms": 0.36027926500082685, "dense_kv_bytes_fp16": 1572864, "msa_index_bytes_fp16": 524288, "qsa_index_bytes_fp16": 131328}
+{"context": 32768, "dense_ms": 1.0961081400000694, "msa_ms": 0.8027443849960036, "qsa_ms": 0.5196606099980272, "dense_kv_bytes_fp16": 6291456, "msa_index_bytes_fp16": 2097152, "qsa_index_bytes_fp16": 524544}
+{"context": 131072, "dense_ms": 3.6521417550011392, "msa_ms": 2.15769082999941, "qsa_ms": 0.9739455550015919, "dense_kv_bytes_fp16": 25165824, "msa_index_bytes_fp16": 8388608, "qsa_index_bytes_fp16": 2097408}

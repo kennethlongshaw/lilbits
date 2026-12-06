@@ -1,8 +1,8 @@
 """Algorithmic tasks over Shakespeare character names, each built to need a known chain of query operators.
 
-Every task gives a prompt, a reference answer, an exact score, and the operators a solution should use (for
-`OperatorLoop` traces). Several are ones softmax attention handles badly on its own: exact counting (attention
-averages, so it reports a proportion, not a number), argmax over values (needs a max, then a pointer back), sorting
+Every task gives a prompt, a reference answer, an exact score, and the operators a solution should use. Several
+are ones softmax attention handles badly on its own: exact counting (attention averages, so it reports a
+proportion, not a number), argmax over values (needs a max, then a pointer back), sorting
 (one pointer per output, conditioned on what was already emitted) and shortest paths (repeated pointer hops plus a
 min over path lengths).
 
