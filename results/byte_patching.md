@@ -69,3 +69,19 @@ Kept, same outputs, less wasted work:
 
 Single seed; small models; CPU timings are call-overhead bound, so MACs and inner steps per byte are the
 portable numbers.
+
+## 10M re-test: learned chunking vs the space rule (example 22 pretraining, 2026-12-06)
+
+Same model (SpaceHNet `--size 10m`: enc 1x128 / main 7x320 / dec 3x128 GDN, conv 4), same data and seed (WikiText-103 +
+20% world prose + 5% Hermes FC rows), same recipe (`--fast --length-curriculum`, 9,389 steps x 256 KB = 2.46 GB,
+windows 1 KB -> 16 KB, lr 4e-3, RTX 4090). Only the patching differs: `--patching learned` is H-Net's router (cosine of
+adjacent encoder states), ratio loss (target 5.9, weight 0.03), EMA smoothing (parallel scan) and STE confidence.
+Full-test bpb from `22_agent_pipeline.py testbpb` (bf16, state reset per window). Runs: `runs/10m_lc_tools`, `runs/10m_learned`.
+
+| patching | WikiText 4 KB | WikiText 16 KB | Hermes FC | bytes / patch (wiki / Hermes) | MMAC / byte | train time |
+|---|---|---|---|---|---|---|
+| space rule | 1.411 | 1.403 | 0.825 | 5.96 / 6.57 | 2.47 | 43 min |
+| learned | **1.332** | **1.321** | **0.739** | 3.41 / 3.00 | 3.68 (+49%) | 65 min |
+
+The router did not hold the 5.9 target: it settled at ~3.4 bytes per patch, so the main network runs 1.75x as often.
+The -0.08 bpb is therefore not at equal compute; torch only (the Rust engine decodes the space rule).

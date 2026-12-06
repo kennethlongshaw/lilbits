@@ -59,6 +59,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     c = model.cfg
     if getattr(c, "main_loops", 1) > 1:
         raise ValueError("the engine runs the main network once per patch: main_loops > 1 is torch only")
+    if getattr(c, "patching", "space") != "space":
+        raise ValueError("the engine decides patches by the space rule: patching='learned' is torch only")
     sd = {k: v.detach().float().cpu().numpy() for k, v in model.state_dict().items()}
     do, dm = c.d_outer, c.d_main
     po, pm = _up32(do), _up32(dm)

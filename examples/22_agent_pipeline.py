@@ -179,6 +179,9 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
             if step % log_every == 0 or step == steps:
                 row = {"step": step, "train_bpb": torch.stack(losses).mean().item() / math.log(2),
                        "s": time.perf_counter() - t0}  # fmt: skip
+                if getattr(getattr(model, "cfg", None), "patching", "space") == "learned":
+                    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
+                        row["bytes_per_patch"] = round(model(xm[:4, :-1])[1]["bytes_per_patch"], 2)
                 log.append(row)
                 print(json.dumps(row), flush=True)
                 losses = []
@@ -201,6 +204,8 @@ def cmd_pretrain(a) -> dict:
     """Stage 1: WikiText-103 + world prose, windows of 128-1,024 bytes, steps from bytes per parameter."""
     dev = ex20.device()
     cfg = {**ex20.ARCHS[ARCH], **ex20.TRAIN, "corpus": ex20.CORPUS, **SIZES[getattr(a, "size", "base")]}
+    if getattr(a, "patching", "space") != "space":  # H-Net's learned chunking (torch only: no engine export)
+        cfg["patching"] = a.patching
     S1 = {**globals()["S1"], **(FAST if getattr(a, "fast", False) else {})}
     if getattr(a, "bytes_per_param", 0):
         S1["bytes_per_param"] = a.bytes_per_param
@@ -243,16 +248,17 @@ def cmd_testbpb(a) -> None:
     L = a.window
     for path in a.ckpts:
         model = ex20.load(path)[0].to(dev).eval()
-        n, tot, cnt = (len(test) - 1) // L, 0.0, 0
+        n, tot, cnt, patches = (len(test) - 1) // L, 0.0, 0, 0.0
         with torch.autocast("cuda", dtype=torch.bfloat16):
             for i in range(0, n, 16):
                 idx = torch.arange(i, min(i + 16, n), device=dev)[:, None] * L + torch.arange(L + 1, device=dev)
                 x = test[idx].long()
-                logits = model(x[:, :-1])[0].float()
-                tot += F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten(), reduction="sum").item()
+                logits, st = model(x[:, :-1])
+                tot += F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="sum").item()
                 cnt += x[:, 1:].numel()
-        print(f"{path}: {name}, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb",
-              flush=True)  # fmt: skip
+                patches += x[:, 1:].numel() / st.get("bytes_per_patch", float("nan"))
+        print(f"{path}: {name}, {cnt / 1e6:.2f} MB in {L}-byte windows: {tot / cnt / math.log(2):.3f} bpb, "
+              f"{cnt / patches:.2f} bytes / patch", flush=True)  # fmt: skip
 
 
 def cmd_tune(a) -> None:
@@ -966,6 +972,8 @@ def main() -> None:
     p.add_argument("--length-curriculum", action="store_true",
                    help="stages 1 + 2 as one run: windows grow from 1 KB to 16 KB (LENGTH_CURRICULUM)")
     p.add_argument("--lr", type=float, default=0)
+    p.add_argument("--patching", choices=("space", "learned"), default="space",
+                   help="learned: H-Net dynamic chunking (router + ratio loss + smoothing) instead of the space rule")
     m = sub.add_parser("midtrain", help="stage 2")
     m.add_argument("src")
     m.add_argument("out")

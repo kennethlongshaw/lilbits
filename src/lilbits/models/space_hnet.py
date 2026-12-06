@@ -28,7 +28,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from lilbits.models.byte_latent import cap_patches, spacelike
+from lilbits.models.byte_latent import DynamicChunker, cap_patches, spacelike
 from lilbits.models.decision import StatefulBlock
 
 
@@ -50,6 +50,14 @@ class SpaceHNetConfig:
     # one pass).
     main_loops: int = 1
     main_mlp: int = 0  # the main network's SwiGLU hidden width (0: 8/3 x d_main, rounded to 8)
+    # patching="learned": H-Net's dynamic chunking instead of the space rule (torch only; the Rust engine and
+    # SpaceHNetStream need patching="space"). A router on the encoder output, p_t = (1 - cos(W_q h_t, W_k h_{t-1})) / 2,
+    # boundary where p_t >= 0.5 (still cut every max_patch bytes), H-Net's ratio loss pulling the boundary rate to
+    # 1 / target_ratio, and the main network's outputs EMA-smoothed with p over patches and scaled by the boundary
+    # confidence (straight-through), so the router gets gradient from the next-byte loss.
+    patching: str = "space"  # space | learned
+    target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
+    ratio_weight: float = 0.03
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -72,6 +80,19 @@ def _gdn_stack(n: int, d: int, heads: int, conv_size: int = 1, mlp_hidden: int |
     lin = lambda i, o: nn.Linear(i, o, bias=False)
     return nn.ModuleList(StatefulBlock(d, heads, lin, "gdn", conv_size=conv_size, mlp_hidden=mlp_hidden)
                          for _ in range(n))  # fmt: skip
+
+
+def ema_scan(z: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
+    """out_c = p_c z_c + (1 - p_c) out_{c-1} along dim 1, as a log2(n)-step parallel scan (no Python loop over
+    patches). z (B, n, d), p (B, n); fp32 inside."""
+    dt, n = z.dtype, z.shape[1]
+    a, u = (1 - p).float()[..., None], p.float()[..., None] * z.float()
+    s = 1
+    while s < n:  # element c covers (c - 2s, c] after this step: compose with the element s back
+        u = torch.cat([u[:, :s], u[:, s:] + a[:, s:] * u[:, :-s]], 1)
+        a = torch.cat([a[:, :s], a[:, s:] * a[:, :-s]], 1)
+        s *= 2
+    return u.to(dt)
 
 
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
@@ -99,6 +120,9 @@ class SpaceHNet(nn.Module):
         self.residual = nn.Linear(do, do, bias=False)
         self.decoder = _gdn_stack(cfg.n_dec, do, cfg.heads_outer, cfg.conv_size)
         self.norm = nn.RMSNorm(do)
+        if cfg.patching not in ("space", "learned"):
+            raise ValueError(f"patching must be space or learned, not {cfg.patching!r}")
+        self.router = DynamicChunker(do) if cfg.patching == "learned" else None
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         return boundaries(x, self.cfg.align, self.cfg.max_patch)
@@ -107,7 +131,11 @@ class SpaceHNet(nn.Module):
         """(B, T) bytes -> next-byte logits (B, T, 256), stats."""
         B, T = x.shape
         h, _ = _run(self.encoder, self.embed(x), None)
-        b = self.boundaries(x)
+        if self.router is None:
+            b, p = self.boundaries(x), None
+        else:
+            p, b = self.router.route(h.float())
+            b = cap_patches(b, self.cfg.max_patch)
         pid = b.long().cumsum(1) - 1  # patch index of every byte
         # patch count rounded up to a multiple of max(16, T / 16): the extra patches are zeros after every row's real
         # patches (the causal main network never lets them reach real ones), and torch.compile sees ~3 shapes per
@@ -123,15 +151,27 @@ class SpaceHNet(nn.Module):
         for _ in range(self.cfg.main_loops - 1):
             z, _ = _run(self.main, z + u, None)
         zd = self.down(self.n_down(z))
-        y = zd.gather(1, pid[..., None].expand(B, T, zd.shape[-1])) + self.residual(h)
-        y, _ = _run(self.decoder, y, None)
+        st = {"bytes_per_patch": b.numel() / b.sum().item()}
+        if p is not None:  # smooth over patches with each patch's boundary prob (padding patches: p 0, after the real)
+            pc = p.new_zeros(B, n + 1).scatter(1, slot, p)[:, :n]
+            zd = ema_scan(zd, pc)
+        y = zd.gather(1, pid[..., None].expand(B, T, zd.shape[-1]))
+        if p is not None:
+            conf = torch.where(b, p, 1 - p)
+            y = y * (conf + (1 - conf).detach()).to(y.dtype)[..., None]  # forward 1, gradient of the confidence
+            st["ratio_loss"] = DynamicChunker.ratio_loss(p, b, self.cfg.target_ratio)
+        y, _ = _run(self.decoder, y + self.residual(h), None)
         logits = self.norm(y) @ self.embed.weight.t()
-        return logits, {"bytes_per_patch": b.numel() / b.sum().item()}
+        return logits, st
 
     def loss(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
         """x: (B, T+1) bytes -> mean next-byte CE (nats)."""
         logits, st = self(x[:, :-1])
-        return F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten()), st
+        ce = F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten())
+        if "ratio_loss" in st:  # adds the ratio loss's gradient, not its value: the returned loss stays pure CE
+            r = st["ratio_loss"]
+            ce = ce + self.cfg.ratio_weight * (r - r.detach())
+        return ce, st
 
     def macs_per_byte(self, bytes_per_patch: float) -> float:
         """Linear-layer multiply-adds per generated byte (embedding lookup excluded, tied head included)."""
@@ -155,6 +195,8 @@ class SpaceHNetStream:
     boundaries, decided from the bytes seen so far (the same rule as training)."""
 
     def __init__(self, model: SpaceHNet):
+        if model.cfg.patching != "space":
+            raise ValueError("SpaceHNetStream decodes the space rule only: use patching='space'")
         if model.cfg.main_loops > 1:
             raise ValueError("SpaceHNetStream runs the main network once per patch: use main_loops=1")
         if model.cfg.conv_size > 1:
