@@ -104,3 +104,12 @@ with skips at both levels. 10.07M params (10m: 10.32M), same data, seed and reci
 The router held its target (~3 words per chunk), but the 2-stage model is worse (+0.056 WikiText, +0.15 Hermes) at
 17% less compute per byte. Hermes (JSON, names, arguments) suffers most: exact tokens matter there, and merged chunks
 of ~3 words lose them.
+
+#### 2-stage fixes (2026-12-06)
+
+1,000-step screen (AdamW, test bpb WikiText / Hermes): space 10M 1.807 / 1.431, 2-stage as above 1.807 / 1.460, chunks
+of ~2 words 1.808 / 1.459, thin word level + inner 4x352 1.825 / 1.478, word level 256 (2+1) + inner 4x384
+(`10m_h2_w256`, 11.6M, 1.81 MMAC / byte) 1.802 / 1.455. The screen does not predict full runs (space and 2-stage tie at
+1,000 steps, 0.056 apart at 9,389). Full run of w256 with DeepSeek Muon (`runs/10m_h2_w256_muon`, 46 min) against the
+space 10M with Muon: WikiText 1.475 vs 1.388 (16 KB: 1.468 vs 1.380), Hermes 0.908 vs 0.765. At ~10M the learned
+second level loses ~0.09 bpb for 27% fewer MACs per byte; space 10M + Muon stays the best model.
