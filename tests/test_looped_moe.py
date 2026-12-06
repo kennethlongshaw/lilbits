@@ -95,3 +95,14 @@ def test_tie_into_loop_keeps_every_expert():
     assert torch.equal(dst.first.mlp.up.weight, src.first.mlp.up.weight)
     avg = (src.mids[0].blk.mixer.q.weight + src.mids[1].blk.mixer.q.weight) / 2
     assert torch.allclose(dst.mids[0].blk.mixer.q.weight, avg)
+
+
+def test_diversity_loss_reaches_router():
+    m = _model(loop_in="adapter", per_expert=True)
+    m.train()
+    x = torch.randint(0, 256, (2, 33))
+    loss, info = m.loss(x, loops=3, div_weight=1.0)
+    assert 0 < info["route_agree"] <= 1
+    loss.backward()
+    assert m.mids[0].moe.router.weight.grad.abs().sum() > 0
+    assert m.mids[0].moe.probs == []

@@ -14,6 +14,11 @@ expert picks repeat from loop 2 to loop 3 and the residual stream stops changing
 ~nothing past loop 2. The unstabilized looped MoE keeps routing differently per loop and ties the best recipe
 variant, but only works at its trained depth. Staged training cost 0.02-0.04 bpb against training everything at once.
 
+**v2 (below) fixed the parts of v1 that looked like implementation faults** (loop wiring, a starved
+hypernetwork, fake staging) and added a loss against repeated routing. It reached the same verdict: best looped MoE
+2.124, still 0.04 behind dense; the hypernetwork costs 0.013 when it learns; forcing loops onto different experts
+makes bpb worse.
+
 ## Setup
 
 `examples/20_looped_moe_hyper.py`, model in `src/lilbits/models/looped_moe.py`, tests in `tests/test_looped_moe.py`.
@@ -146,6 +151,54 @@ the gap is 0.009, within noise.
 - One note on the zero-init: zero-initializing H2 *and* gating the branch with a scalar initialized at 0 (as the
   recipe suggests) gives both a zero gradient, so the hypernetwork would never start. Only H2 is zero-initialized.
 
+## v2: fixing the implementation (same size, same data)
+
+After v1, three parts of the setup looked like the cause rather than the idea, so v2 changes them and reruns at
+the same size, data and step count, 2 seeds each (`lmoe2_*` in the example):
+
+- **Loop wiring.** v1 put the loop embedding only in the router and re-entered each loop as `norm(x) + e`. v2 feeds
+  every pass `A[norm(x); e] + loop_emb[l]`: a learned adapter (initialized to `x + e`) plus a per-loop embedding
+  on the hidden state, so every pass is a different function of the state.
+- **Hypernetwork.** v1 shared one FiLM vector across experts, at 0.2x lr, switched on for the last 35% with a
+  frozen base. v2 emits a separate vector per expert (hidden 16, 16K params), at full lr, with no freeze.
+- **Staging.** v1's "stage A" trained the shared block from scratch at 1 loop. v2 (`lmoe2_h`) does the actual
+  conversion: train a plain MoE with 2 unique blocks of 4 experts for 30% of steps, then tie it into the loop
+  (all 8 experts and their router rows kept, GDN mixers and norms averaged) and train on with random loops.
+- **Plus a direct fix for the fixed point** (`lmoe2_div`): a loss of 0.1 x the agreement between consecutive
+  loops' router distributions, `mean_t sum_e p_l(e) p_l+1(e)`.
+
+| model (fineweb_edu) | params | bpb, seed 0 / 1 (mean) | hypernetwork off | mean \|s\| | routing overlap loop 1→2, 2→3, 3→4 |
+|---|---|---|---|---|---|
+| dense (v1, for reference) | 630K | 2.086 / 2.084 (**2.085**) | - | - | - |
+| moe (v1) | 584K | 2.130 / 2.113 (2.122) | - | - | - |
+| lmoe_cold (v1) | 618K | 2.119 / 2.123 (2.121) | +0.000 | 0.03 | 0.92, 0.98, 0.98 |
+| lmoe2_nohyp: v2 wiring, no hypernetwork, unstaged | 629K | 2.124 / 2.123 (2.124) | - | - | 0.94, 0.98, 0.98 |
+| lmoe2_cold: v2 wiring + per-expert FiLM, unstaged | 647K | 2.136 / 2.138 (2.137) | +0.003 | 0.15-0.19 | 0.95, 0.98, 0.99 |
+| lmoe2_h: lmoe2_cold, staged by tying a trained 2-block MoE | 647K | 2.157 / 2.149 (2.153) | +0.002 | 0.06-0.09 | 0.93-0.94, 0.97-0.98, 0.98 |
+| lmoe2_div: lmoe2_cold + loop-diversity loss | 647K | 2.162 / 2.142 (2.152) | +0.002 | 0.18-0.23 | 0.66 / 0.28, 0.67 / 0.28, 0.73 / 0.66 |
+
+What v2 shows:
+
+- **The fixes didn't change the verdict.** The best v2 model (2.124) ties v1's best looped MoE and plain MoE, and
+  is still 0.04 bpb behind dense. Both seeds agree to within 0.002.
+- **The fixed point is what training prefers here, not a wiring bug.** With a loop embedding on the hidden state
+  and a learned adapter, the passes still converge (overlap 0.98, residual flat after pass 2, no gain past 2
+  loops). Forcing them apart with the diversity loss worked on routing (overlap down to 0.28 in one seed, chance is
+  0.25) but made bpb worse (2.152) and the depth curve erratic (seed 1: 2.143 at 1 loop, 2.174 at 2, 2.139 at 3).
+  At this size, different experts per pass is something the model has to be pushed into, and it doesn't pay.
+- **The hypernetwork now learns, but still doesn't help.** At full lr, per expert, its scales grew 5-8x (|s|
+  0.15-0.23, still far from the ±0.5 bound), yet switching it off costs only 0.002-0.003 bpb, and adding it made the
+  model 0.013 worse than the same model without it (`lmoe2_cold` vs `lmoe2_nohyp`). The 16K params it adds would do
+  more as ordinary weights.
+- **Tying a trained MoE into the loop is a worse start than training the loop from scratch.** `lmoe2_h` keeps every
+  expert from stage A, but it finishes 0.016 behind `lmoe2_cold` and 0.029 behind `lmoe2_nohyp`. Averaging two
+  layers' GDN mixers and merging two routers is a large jump, and 30% of the budget went to a model that is then
+  partly thrown away. The warm-start argument depends on having a large pretrained MoE for free, which a
+  from-scratch edge model doesn't have.
+
+So two implementations now agree: at ~600K params and 20 bytes/param, looped MoE with these stabilizers is no better
+than plain MoE, and both lose to a dense GDN stack at equal stored size. The remaining untested axis is scale.
+
 ## Reproduce
 
     uv run python examples/20_looped_moe_hyper.py                       # smoke run, all models
@@ -154,5 +207,5 @@ the gap is 0.009, within noise.
     uv run python examples/20_looped_moe_hyper.py --mode infer --ckpt results/ckpt/20_fineweb_edu_lmoe_h.pt
     uv run python results/looped_moe/collect.py                         # logs/ -> results.json + table
 
-Each training run took 38-67 minutes on one core. Logs of every run are in `logs/` (`seed1/` for second seeds,
-`infer{1,2,3}_*` for the decode re-timings).
+Each training run took 38-90 minutes on one core. Logs of every run are in `logs/` (`seed1/` for second seeds,
+`v2/` for the v2 runs, `infer{1,2,3}_*` for the decode re-timings).

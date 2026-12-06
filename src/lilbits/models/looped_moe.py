@@ -74,6 +74,7 @@ class LoopMoE(nn.Module):
             self.hyp2 = _lin(hyper, hidden * (n_exp if self.per_expert else 1))  # per_expert: one s per expert
             nn.init.zeros_(self.hyp2.weight)  # s = 0 at init: the hypernetwork starts as a no-op
         self.loads: dict[int, torch.Tensor] = {}  # loop -> tokens per expert, from the last forward
+        self.keep_probs, self.probs = False, []  # router probabilities per loop, for the diversity loss
 
     def film(self, x: torch.Tensor, l: int) -> torch.Tensor:
         return 0.5 * torch.tanh(self.hyp2(F.silu(self.hyp1(x) + self.hyp_loop[l])))
@@ -85,6 +86,8 @@ class LoopMoE(nn.Module):
         w = p.gather(-1, idx)
         w = w / w.sum(-1, keepdim=True)
         z = torch.logsumexp(logits, -1).pow(2).mean()
+        if self.keep_probs and torch.is_grad_enabled():
+            self.probs.append(p)
         return idx, w.to(x.dtype), z
 
     def forward(self, x: torch.Tensor, l: int, hyper_on: bool, stats: dict | None = None):
@@ -227,10 +230,30 @@ class LoopedMoELM(nn.Module):
         z = torch.stack(zs).mean() if zs else x.new_zeros(())
         return logits, [s_first, loop_states, s_last], z, stats
 
-    def loss(self, x: torch.Tensor, loops: int | None = None, bptt: int | None = None, z_weight: float = 1e-3):
+    def loss(
+        self,
+        x: torch.Tensor,
+        loops: int | None = None,
+        bptt: int | None = None,
+        z_weight: float = 1e-3,
+        div_weight: float = 0.0,
+    ):
+        """div_weight > 0: penalize router agreement between consecutive loops, mean_t sum_e p_l(e) p_l+1(e)
+        (uniform routing scores 1 / n_exp), over the loops that keep gradients."""
+        moes = self.moes() if div_weight > 0 else []
+        for m in moes:
+            m.keep_probs, m.probs = True, []
         logits, _, z, _ = self(x[:, :-1], loops=loops, bptt=bptt)
         ce = F.cross_entropy(logits.flatten(0, 1), x[:, 1:].flatten())
-        return ce + z_weight * z, {"ce": ce.item(), "z": z.item()}
+        loss, info = ce + z_weight * z, {"ce": ce.item(), "z": z.item()}
+        pairs = [(a * b).sum(-1).mean() for m in moes for a, b in itertools.pairwise(m.probs)]
+        for m in moes:
+            m.keep_probs, m.probs = False, []
+        if pairs:
+            div = torch.stack(pairs).mean()
+            loss = loss + div_weight * div
+            info["route_agree"] = div.item()
+        return loss, info
 
     def moes(self) -> list[LoopMoE]:
         return [b.moe for b in self.mids]

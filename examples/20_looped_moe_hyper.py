@@ -16,6 +16,13 @@ dloop        dense looped: one shared GDN + SwiGLU block, SwiGLU width chosen to
 dloop_h      dloop + the hypernetwork (stage C as in lmoe_h)
 dense        plain GDN + SwiGLU stack, depth chosen to match params
 
+v2 (after v1's results; results/looped_moe/README.md):
+lmoe2_nohyp  every pass reads A[norm(x); e] + loop_emb[l] (learned adapter, loop embedding on the hidden state)
+lmoe2_cold   lmoe2_nohyp + a per-expert FiLM hypernetwork (--hyper2 wide) at --hyper2-lr, no stages, no freeze
+lmoe2_h      lmoe2_cold staged by conversion: a plain MoE with 2 unique blocks of experts / 2 experts trains for the
+             first stage, then is tied into the loop (experts concatenated, GDN mixers averaged)
+lmoe2_div    lmoe2_cold + --div-weight x the agreement of consecutive loops' router distributions
+
 Every model trains on the same bytes (--bytes-per-param x lmoe_h's params), on --corpus.
 test    held-out bpb; looped models per test-time loop count (and with the hypernetwork switched off); monitoring
         signals on held-out data: residual RMS after each loop, expert load per loop, routing overlap between
@@ -40,7 +47,7 @@ from lilbits.models.looped_moe import LoopedMoELM, routing_overlap, tie_into_loo
 from lilbits.runner import Example, run
 
 ALL = ("lmoe_h", "lmoe", "lmoe_cold", "lmoe_naive", "moe", "dloop", "dloop_h", "dense")
-V2 = ("lmoe2_h", "lmoe2_cold", "lmoe2_nohyp")
+V2 = ("lmoe2_h", "lmoe2_cold", "lmoe2_nohyp", "lmoe2_div")
 LOOPED = ("lmoe_h", "lmoe", "lmoe_cold", "lmoe_naive", "dloop", "dloop_h", *V2)
 STAGED = ("lmoe_h", "lmoe", "dloop", "dloop_h")
 
@@ -59,6 +66,7 @@ def add_args(ap):
     ap.add_argument("--hyper-lr", type=float, default=0.2, help="hypernetwork lr multiplier")
     ap.add_argument("--hyper2", type=int, default=16, help="v2 hypernetwork hidden width (per-expert output)")
     ap.add_argument("--hyper2-lr", type=float, default=1.0, help="v2 hypernetwork lr multiplier")
+    ap.add_argument("--div-weight", type=float, default=0.1, help="lmoe2_div: weight of the loop-diversity loss")
     ap.add_argument("--freeze", type=float, default=0.1, help="share of all steps the base is frozen at stage C start")
     ap.add_argument("--stages", default="0.3,0.65", help="ends of stage A and B as shares of the steps")
     ap.add_argument("--z-weight", type=float, default=1e-3)
@@ -203,7 +211,8 @@ def train_fn(models, args, fab):
                 for grp in opt.param_groups:
                     grp["lr"] = 0.0 if (frozen and grp["mult"] == 1.0) else args.lr * f * grp["mult"]
                 x = fab.to_device(src.sample(args.batch, args.seq))
-                loss, info = cur.loss(x, loops=loops, bptt=bptt, z_weight=args.z_weight)
+                div = args.div_weight if name == "lmoe2_div" else 0.0
+                loss, info = cur.loss(x, loops=loops, bptt=bptt, z_weight=args.z_weight, div_weight=div)
                 opt.zero_grad(set_to_none=True)
                 fab.backward(loss)
                 fab.clip_gradients(wrapped, opt, max_norm=1.0)
