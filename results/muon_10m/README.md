@@ -30,3 +30,9 @@ The per-matrix loop was launch bound (~1,400 kernels per step, CPU time = wall t
 Newton-Schulz math itself: 162 GFLOP per step (~4% of the ~3.9 TFLOP of a 256 KB training step). In training (200
 steps each, same code): optimizer step 3.2 vs 1.0 ms, steady-state step 0.334 vs 0.324 s (+3%), train bpb at step 200
 1.700 vs 2.145, GPU energy 22.1 vs 20.9 kJ (both including compile).
+
+## Full run with the fast Muon (`runs/10m_muon_fast`)
+
+Same recipe, `--fast` Muon (batched + CUDA graph + compiled Newton-Schulz): WikiText 1.384, Hermes 0.757 (the slow-loop
+run: 1.388 / 0.765; the gap between the two is bf16 / seed-order noise, the math is the same). Wall 42.7 min vs AdamW
+43.0 min, GPU energy 872 vs 876 kJ: Muon's quality gain comes at no measurable training cost.
