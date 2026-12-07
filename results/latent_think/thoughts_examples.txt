@@ -1,0 +1,33 @@
+think SFT (from runs/sweep10m/pool_e2d2.pt): 36000 direct-answer episodes over L0-L2, trace thoughts
+  knights_knaves L0: trace 'KK:x KN:x NK:x NN:ok'
+    thoughts 'KK:x KN:x NK:x NN:x'
+  circuit_logic L0: trace "A↑A=1↑1=0; B'↑C↑D=1↑0↑0=1; E'&F'=0&1=0; AND of 0 1 0"
+    thoughts "A↑A=0↑0=1; B'↑C↑D=0↑0↑0=1; E'&F'&G=0&0&1=0; AND of 0 1 0"
+  mini_sudoku L0: trace 'r1c3=1 r3c2=1 r4c1=3'
+    thoughts 'r1c3=1 r3c1=1 r4c1=1'
+  course_schedule L0: trace 'take 4 2 3 0 1'
+    thoughts 'take 3 0 0 1 2'
+  knights_knaves L1: trace 'KKK:x KKN:x KNK:x KNN:ok NKK:x NKN:x NNK:x NNN:x'
+    thoughts 'KKK:x KKN:x KNK:x KNN:x NKK:x NKN:x NNK:x NNN:x'
+  circuit_logic L1: trace "A&B'&B'=0&0&0=0; C⊕D⊕C=0⊕1⊕0=1; E&D&E=0&1&0=0; E⊕F⊕A=0⊕1⊕0=1; XOR of 0 1 0 1"
+    thoughts "A&B'&B'=0&1&0=0; C⊕D⊕C=0⊕1⊕1=0; D&E&F=0&0&0=0; F⊕G⊕B=0⊕0⊕0=0; XOR of 0 0 0 0"
+  mini_sudoku L1: trace 'r1c3=4 r1c4=2 r2c1=4 r3c1=3 r3c2=4 r3c4=1 r4c3=3 r4c4=4'
+    thoughts 'r1c3=4 r1c4=4 r2c1=4 r3c1=4 r3c1=2 r3c4=2 r4c3=1 r4c4=4'
+  course_schedule L1: trace 'take 5 4 1 0 2 3'
+    thoughts 'take 4 1 0 1 2 3'
+  knights_knaves L2: trace 'KKKK:x KKKN:x KKNK:x KKNN:x KNKK:x KNKN:x KNNK:ok KNNN:x NKKK:x NKKN:x NKNK:x NKNN:x NNKK:x NNKN:x NNNK:x NNNN:x'
+    thoughts 'KKKK:x KKKN:x KKNK:x KKNN:x KNKK:x KNKN:x KNNK:x KNNN:x NKKK:x NKKN:x NKNK:x NKNN:x NNKK:x NNKN:x NNNK:x NNNN:x'
+  circuit_logic L2: trace "A'↑A↑A'↑B=1↑0↑1↑1=1; C'&A&B'&A=1&0&0&0=0; C⊕C⊕B⊕B'=0⊕0⊕1⊕0=1; D↑E↑F↑D=0↑1↑1↑0=1; B↑C↑B↑D'=1↑0↑1↑1=1; XOR of 1 0 1 1 1"
+    thoughts "A'↑A↑A↑A'=1↑1↑1↑1=0; B'&A&B'&A=1&0&1&0=0; B⊕B⊕C⊕B'=0⊕1⊕1⊕1=1; C↑D↑E↑F=0↑0↑0↑0=1; B↑C↑A↑C'=0↑0↑0↑0=1; XOR of 1 0 1 1 1"
+  mini_sudoku L2: trace 'r1c1=2 r2c2=1 r2c3=2 r3c2=4 r3c3=3 r3c1=1 r4c1=3 r4c2=2 r4c3=4'
+    thoughts 'r1c1=2 r2c2=1 r2c3=2 r3c1=4 r3c1=1 r3c2=2 r3c3=1 r4c1=1 r4c3=2'
+  course_schedule L2: trace 'take 5 1 6 7 0 2 3 4'
+    thoughts 'take 7 4 0 1 2 3 4 6'
+  knights_knaves L3: trace 'KKKKK:x KKKKN:x KKKNK:x KKKNN:x KKNKK:x KKNKN:x KKNNK:x KKNNN:x KNKKK:x KNKKN:x KNKNK:x KNKNN:x KNNKK:x KNNKN:x KNNNK:x KNNNN:x'
+    thoughts 'KKKK:x KKKN:x KKNK:x KKNN:x KNKK:x KNKN:x KNNK:x KNNN:x NKKK:x NKKN:x NKNK:x NKNN:x NNKK:x NNKN:x NNNK:x NNNN:x'
+  circuit_logic L3: trace "A⊕B'⊕B'⊕A=0⊕1⊕1⊕0=0; B⊕A⊕A'⊕B=0⊕0⊕1⊕0=1; A'&C&C'&C'=1&0&1&1=0; D'⊕E'⊕F⊕D=1⊕0⊕1⊕0=0; G↑H'↑D↑I'=0↑1↑0↑1=1; F&A'&J&K=1&1&1&0=0; OR of 0 1 0 0 1 0"
+    thoughts "A⊕B'⊕B'⊕A=0⊕0⊕0⊕0=0; A⊕A⊕A'⊕A=0⊕0⊕0⊕0=0; D'⊕E'⊕F⊕D'=0⊕1⊕0⊕0=1 F'↑G↑H'↑I=1↑0↑1↑1=1; J'&K&K=0&0&0=0; OR of 0 0 0 1 0 0 1"
+  mini_sudoku L3: trace 'r1c4=2 r1c1=1 r1c3=3 r2c1=2 r2c4=4 r2c3=1 r3c1=4 r3c3=2 r3c2=1 r4c1=3 r4c2=2 r4c3=4'
+    thoughts 'r1c3=1 r1c3=1 r1c4=1 r2c1=2 r2c1=1 r3c1=2 r3c1=2 r3c1=1 r3c4=1 r4c1=1 r4c2=1 r4c2=1'
+  course_schedule L3: trace 'take 5 4 6 2 9 8 0 1 7 10 3'
+    thoughts 'take ; stuck 0 1 2 3 4 5 6 6 7'

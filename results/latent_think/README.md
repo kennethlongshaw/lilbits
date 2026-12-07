@@ -1,0 +1,24 @@
+# Latent thinking in the space H-Net's main network (2026-12-07)
+
+Base: `runs/sweep10m/pool_e2d2.pt` (space 10M + pool + enc 2 / dec 2, Muon pretraining). SFT on direct-answer
+episodes (question -> answer, no working, no tools), L0-L2, 1,000 steps, AdamW, same curriculum. Greedy accuracy on
+100 test problems per task and level (torch, `examples/22_agent_pipeline.py think`). A thought = one main-network step
+whose input is W_think(RMSNorm(its previous output)) + e_think, after the ASSISTANT byte's patch.
+
+| model | effort (cap) | thoughts used | L0 | L1 | L2 | L3 |
+|---|---|---|---|---|---|---|
+| control (never thinks) | - | 0 | 61.8 | 55.2 | 49.0 | 36.5 |
+| random K in {0,4,8,16} per batch | off / low / medium / high | 0-16 | 57-59 | 51.5-52.2 | 46.0-46.8 | 34.0-34.3 |
+| trace-supervised + halt | off | 0 | 12.5 | 11.5 | 12.2 | 13.5 |
+| | low (4) | 3.98 | 44.3 | 30.7 | 15.8 | 18.2 |
+| | medium (8) | 7.23 | 68.5 | 48.7 | 31.8 | 28.2 |
+| | high (16) | 9.36 | **68.5** | **56.2** | **50.2** | 36.2 |
+
+- Random K: every thought decodes to the answer's first word (a fixed point); no gain, -3 points from the training.
+- Trace-supervised (`--trace`): thought k is trained to decode trace word k through the byte decoder (fresh state),
+  a halt head to stop after the last word. The answer then depends on the thoughts (off: 12%). At high effort vs the
+  control, paired McNemar: L0 +6.7 (55 vs 28 discordant, p = 0.004), L1-L3 ties. Gains: knights L0 31 vs 21, sudoku
+  L0 81 vs 64.
+- Thought fidelity (exact trace word, 25 test problems per task): knights 75-94% at L0-L2 (but the `ok` verdict
+  is usually wrong), course 32-72%, circuit 26-59%, sudoku 11-40%; L3 knights 0% (its 32 cases exceed the 16 cap).
+  Examples in `thoughts_examples.txt`.
