@@ -157,7 +157,10 @@ def make_opt(model, hp: dict):
         return torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True)
     from lilbits.training.optim import DeepSeekMuon
 
-    mu = [q for n, q in model.named_parameters() if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b")]
+    # the thought recurrence (think_proj) and the halt head stay on AdamW: full-size Muon steps on a fresh matrix that
+    # is applied up to K times in a row destabilize SFT (small test: loss 5.5 vs 1.2 after 60 steps)
+    mu = [q for n, q in model.named_parameters()
+          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b") and not n.startswith(("think_proj", "halt"))]
     ids = {id(q) for q in mu}
     rest = [q for q in model.parameters() if id(q) not in ids]
     return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp.get("muon_wd", hp["wd"]), compile_ns=bool(hp.get("compile")),
@@ -663,14 +666,20 @@ def cmd_sft(a) -> dict:
         torch.manual_seed(S3["seed"])
         model = ex20.build(cfg)
     else:
-        model, ck, cfg = load_think(a.src, bool(getattr(a, "think_ks", None)))
+        model, ck, cfg = load_think(a.src, bool(getattr(a, "think_ks", None)) or bool(getattr(a, "trace", False)))
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"]}
     if getattr(a, "think_ks", None):  # latent thinking after the ASSISTANT byte, thoughts sampled per batch
         hp["think_ks"] = tuple(a.think_ks)
         cfg["think_k_eval"] = a.think_eval
+    trace = bool(getattr(a, "trace", False))  # tool episodes think their worked trace (decodable) + halt; others don't
+    if trace:
+        hp["loss_fn"], hp["trace"] = trace_think_loss, True
+        cfg["think_k_eval"] = a.think_eval
     if getattr(a, "optim", "adamw") != "adamw":
         hp["optim"] = a.optim
+    if getattr(a, "lr", 0):
+        hp["lr"] = a.lr
     if getattr(a, "fast", False):  # bf16 autocast, allocator capped below the card (WSL spills instead of OOM)
         hp["bf16"] = True
         torch.cuda.set_per_process_memory_fraction(0.75)
@@ -686,12 +695,16 @@ def cmd_sft(a) -> dict:
     elif a.kind == "general":  # 3a: instructions + general tools (count, calc, line), half each
         levels = [[W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
                    for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+        if trace:
+            levels = [[(*e, []) for e in lvl] for lvl in levels]
     else:  # 3b: the explicit task tool `check`, with 20% of 3a's episodes replayed
 
         def ep(p):
             if rng.random() >= hp["replay_3a"]:
-                return W.tool_episode(p, rng, repair=bool(hp.get("repair")))
-            return W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
+                e = W.tool_episode(p, rng, repair=bool(hp.get("repair")))
+                return (*e, thought_words(p)) if trace else e
+            e = W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
+            return (*e, []) if trace else e
 
         levels = [[ep(p) for p in W.problems("train", lv, hp["n_per_task"], block=1)] for lv in range(3)]
     hp["kind"] = "worked" if getattr(a, "worked", False) else a.kind
@@ -713,7 +726,7 @@ def cmd_sft(a) -> dict:
           flush=True)  # fmt: skip
     rec = train_levels(model, cfg, levels, hp, None, a.log_every, "3")
     model.think_k = 0
-    cfg = {**cfg, "sft": {**hp, **rec, "data_s": data_s, "from": src}}
+    cfg = {**cfg, "sft": {**{k: v for k, v in hp.items() if k != "loss_fn"}, **rec, "data_s": data_s, "from": src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
     print(json.dumps({"stage": 3, "out": a.out, "wall_s": rec["wall_s"], "gpu_kj": rec["gpu_energy_kj"]}), flush=True)
@@ -739,12 +752,18 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     """Answer CE after len(trace) thoughts per row + each thought decoding its trace word through the byte decoder
     (fresh state, then a space) + the halt head: stop after the last trace word."""
     dev = x.device
-    Kv = torch.tensor([len(e) for e in extras], device=dev)
+    Kv = torch.tensor([len(e) for e in extras] + [0] * n_text, device=dev)
     model.think_k = Kv
     logits, st = model(x[:, :-1])
     ce = F.cross_entropy(logits.transpose(1, 2), x[:, 1:], reduction="none")
+    n = len(x) - n_text
     mf = m.float()
-    ans = (ce * mf).sum() / mf.sum()
+    ans = (ce[:n] * mf).sum() / mf.sum()
+    if n_text:
+        ans = ans + ce[n:].mean()
+    if "thoughts" not in st:  # no row thinks in this batch
+        model.think_k = 0
+        return ans
     valid = st["thought_valid"]
     th = st["thoughts"][valid]  # (N, d_main), row-major: row b's thoughts 0..Kv[b]-1
     words = [w + b" " for e in extras for w in e]
@@ -958,8 +977,16 @@ def cmd_grpo(a) -> dict:
     model = model.to(dev).train()
     ref = load_think(a.src, False)[0].to(dev).eval()
     K = cfg.get("think_k_eval", 0) if getattr(a, "think", None) is None else a.think
-    model.think_k = ref.think_k = K  # rollouts (via the export's hthink) and the torch passes think the same
+    model.think_k = ref.think_k = K  # the cap, exported as the engine's hthink; the engine stops at the halt head
     cfg["think_k_eval"] = K
+    model_export = fused_hnet.export
+
+    def export_cap(mdl, fmt):  # the export reads the cap from model.think_k (the torch passes set per-row counts)
+        old_k, mdl.think_k = mdl.think_k, K
+        try:
+            return model_export(mdl, fmt)
+        finally:
+            mdl.think_k = old_k
     for q in ref.parameters():
         q.requires_grad_(False)
     hp = {**S4, "steps": a.steps or S4["steps"], "overlap": bool(getattr(a, "overlap", False))}
@@ -993,18 +1020,18 @@ def cmd_grpo(a) -> dict:
         step_probs = lambda st: [p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + st)]
         submit = lambda st: sampler.submit(step_probs(st), hp["group"], st, max_new=hp["max_new"])
         if hp["overlap"]:  # rollouts for step t+1 run on the CPU while the GPU trains on step t (one update stale)
-            sampler.update(fused_hnet.export(model, "w8a8"))
+            sampler.update(export_cap(model, "w8a8"))
             nxt = submit(1)
         for step in range(1, hp["steps"] + 1):
             probs = step_probs(step)
             ts = time.perf_counter()
             if hp["overlap"]:
                 outs = nxt()  # sampled with the weights from before the previous update
-                sampler.update(fused_hnet.export(model, "w8a8"))
+                sampler.update(export_cap(model, "w8a8"))
                 if step < hp["steps"]:
                     nxt = submit(step + 1)
             else:
-                sampler.update(fused_hnet.export(model, "w8a8"))
+                sampler.update(export_cap(model, "w8a8"))
                 outs = submit(step)()
             sample_s += time.perf_counter() - ts  # with --overlap: only the time the GPU waited for rollouts
             G = hp["group"]
@@ -1029,6 +1056,7 @@ def cmd_grpo(a) -> dict:
                     msk[k, : len(o["seq"]) - 1] = torch.tensor(o["mask"][1:], dtype=torch.float)
                 buf, msk = buf.to(dev), msk.to(dev)
                 lp_eng = torch.tensor([o["lp"] for o in seqs], device=dev)
+                thoughts = torch.tensor([o.get("thoughts", 0) for o in seqs], device=dev)  # per rollout, as sampled
                 lengths = msk.sum(1).clamp_min(1)
                 micro = max(1, hp["micro_bytes"] // T)
                 old, wts, refl, kl_sum = {}, {}, {}, 0.0
@@ -1037,6 +1065,7 @@ def cmd_grpo(a) -> dict:
                     for c in range(0, len(seqs), micro):
                         sl = slice(c, c + micro)
                         mk = msk[sl]
+                        model.think_k = ref.think_k = thoughts[sl]
                         tl = tlp(fn, buf[sl]) * mk
                         if epoch == 0:
                             old[c] = tl.detach()
@@ -1351,6 +1380,8 @@ def main() -> None:
     f.add_argument("--think-ks", type=int, nargs="+", help="latent thinking: thought steps sampled per batch")
     f.add_argument("--think-eval", type=int, default=8, help="thought steps for the engine evals (with --think-ks)")
     f.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw")
+    f.add_argument("--trace", action="store_true", help="3b tool episodes think their worked trace (+ halt head)")
+    f.add_argument("--lr", type=float, default=0, help=f"peak lr (default {S3['lr']})")
     g = sub.add_parser("grpo", help="stage 4")
     g.add_argument("src")
     g.add_argument("out")

@@ -38,6 +38,9 @@ pub struct HModel {
     think: Mat,
     think_emb: *const f32,
     think_k: i32,
+    /// halt head on rms(thought) (n_think's gain folded in), null = none: stop after the first thought with logit > 0
+    halt_w: *const f32,
+    halt_b: f32,
 }
 
 impl Mat {
@@ -63,6 +66,7 @@ impl HModel {
         max_patch: i32,
         pool: Option<Mat>,
         think: Option<(Mat, *const f32)>,
+        halt: Option<(*const f32, f32)>,
     ) -> Self {
         HModel {
             enc,
@@ -77,6 +81,8 @@ impl HModel {
             think: think.as_ref().map(|t| Mat { ..t.0 }).unwrap_or(Mat::none()),
             think_emb: think.map(|t| t.1).unwrap_or(core::ptr::null()),
             think_k: 0,
+            halt_w: halt.map(|h| h.0).unwrap_or(core::ptr::null()),
+            halt_b: halt.map(|h| h.1).unwrap_or(0.0),
         }
     }
 }
@@ -93,6 +99,7 @@ pub struct HModelV<'a> {
     pub pool: Option<MatV<'a>>,
     /// (think matrix, think_emb (main d), thought steps)
     pub think: Option<(MatV<'a>, &'a [f32], usize)>,
+    pub halt: Option<(&'a [f32], f32)>,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -131,6 +138,11 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
                   m.think_k.max(0) as usize))
         } else {
             None
+        },
+        halt: if m.halt_w.is_null() {
+            None
+        } else {
+            Some((unsafe { core::slice::from_raw_parts(m.halt_w, m.main.d as usize) }, m.halt_b))
         },
     }
 }
@@ -313,6 +325,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         if think_now {
             // K main steps on the main stack's own output; the last thought's down row goes to no[..po]
             let (tm, emb, k) = m.think.as_ref().unwrap();
+            let mut used = 0usize;
             for _ in 0..*k {
                 rms(&tacc[..pm], &mut nm[..pm], dm, eps);
                 let inp = MatIn {
@@ -327,6 +340,14 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 }
                 stack_impl(simd, mn, xm, rest_m, bt_max, 1, sm, 1);
                 tacc[..dm].copy_from_slice(&xm[..dm]);
+                used += 1;
+                if let Some((hw, hb)) = m.halt {
+                    rms(&tacc[..pm], &mut nm[..pm], dm, eps);
+                    let logit: f32 = hw.iter().zip(&nm[..dm]).map(|(a, b)| a * b).sum::<f32>() + hb;
+                    if logit > 0.0 {
+                        break;
+                    }
+                }
             }
             rms(&tacc[..pm], &mut nm[..pm], dm, eps);
             let inp = MatIn {
@@ -336,8 +357,8 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 cols: dm,
             };
             matmul(simd, &m.down, inp, no, po, false, 1);
-            r.main_steps += *k;
-            tacc[pm] = 1.0;
+            r.main_steps += used;
+            tacc[pm] = 1.0 + used as f32; // > 0: thought; the count read back by the caller
         }
         // decoder input: y = zd(patch of the byte) + res(h)
         let inp = MatIn {

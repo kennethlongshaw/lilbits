@@ -81,6 +81,9 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
         out.update({f"think.{k}": v for k, v in _tiles(sd["think_proj.weight"] * sd["n_think.weight"][None], fmt,
                                                         pm).items()})  # fmt: skip
         out["think_emb"] = sd["think_emb"].astype(np.float32)
+        if "halt.weight" in sd:  # stop after the first thought with halt(n_think(z)) > 0
+            out["halt_w"] = (sd["halt.weight"][0] * sd["n_think.weight"]).astype(np.float32)
+            out["halt_b"] = sd["halt.bias"].astype(np.float32).reshape(1)
         out["hthink"] = np.array([int(getattr(model, "think_k", 0))], np.int64)
     out["hmeta"] = np.array([ALIGN[c.align], c.max_patch, FMT[fmt]], np.int64)
     return out
@@ -100,6 +103,8 @@ class _HModel(C.Structure):
         ("think", _Mat),
         ("think_emb", C.c_void_p),
         ("think_k", C.c_int),
+        ("halt_w", C.c_void_p),
+        ("halt_b", C.c_float),
     ]
 
 
@@ -181,6 +186,8 @@ class FusedHNet:
             mat("think", dm, dm, main.dpad) if "think.w" in self.arr else _Mat(),
             self.arr["think_emb"].ctypes.data if "think_emb" in self.arr else None,
             int(self.arr["hthink"][0]) if "hthink" in self.arr else 0,
+            self.arr["halt_w"].ctypes.data if "halt_w" in self.arr else None,
+            float(self.arr["halt_b"][0]) if "halt_b" in self.arr else 0.0,
         )
         self.block = block
         self.work = np.zeros(self.lib.hnet_work_floats(C.byref(self.m), block), np.float32)
@@ -193,6 +200,10 @@ class FusedHNet:
     def set_think(self, k: int) -> None:
         """Thought steps after the session's first ASSISTANT byte (0 = off); applies until the session has thought."""
         self.lib.hnet_set_think(C.byref(self.m), int(k))
+
+    def thoughts_used(self) -> int:
+        """Thought steps taken in this session (0 before the first ASSISTANT byte or without thinking)."""
+        return max(0, int(round(float(self.zd[-1]))) - 1) if "think.w" in self.arr else 0
 
     def weight_bytes(self) -> int:
         return sum(v.nbytes for k, v in self.arr.items() if not k.endswith(("meta", ".rpad")))

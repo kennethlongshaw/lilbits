@@ -227,8 +227,9 @@ def test_think_engine_matches_torch(align, pool):
     torch.manual_seed(2)
     m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=2, n_main=2, n_dec=2,
                                   align=align, max_patch=8, patch_pool=pool, think=True))  # fmt: skip
-    if pool:
-        with torch.no_grad():
+    with torch.no_grad():
+        m.halt.bias.fill_(-50.0)  # the engine stops at the halt head; here every row thinks exactly K
+        if pool:
             nn.init.normal_(m.pool.weight, std=0.2)
     m.eval()
     x = torch.tensor([list(b"\x01Which course comes first? (1, 0) (2, 1)\x05\x02True, take 0 then 1.\x05")])
@@ -257,3 +258,26 @@ def test_think_engine_matches_torch(align, pool):
         outs[K] = ref[0]
     assert (outs[0][:mk] - outs[3][:mk]).abs().max() < 1e-5  # the prompt is not affected
     assert (outs[0][mk:] - outs[3][mk:]).abs().max() > 1e-3  # the answer is
+
+
+def test_think_halt_engine_matches_torch_rule():
+    """The engine stops after the first thought whose halt logit is > 0, like think_eval's rule in torch."""
+    torch.manual_seed(3)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2, n_dec=2,
+                                  max_patch=8, think=True)).eval()  # fmt: skip
+    x = torch.tensor([list(b"\x01Which course comes first? (1, 0) (2, 1)\x05\x02")])
+    for bias in (-50.0, 50.0, 0.0):
+        with torch.no_grad():
+            m.halt.bias.fill_(bias)
+            m.think_k = 12
+            hl = m(x)[1]["halt_logits"][0]
+        stop = (hl > 0).nonzero()
+        want = int(stop[0]) + 1 if len(stop) else 12
+        lm = fused_hnet.FusedHNet(fused_hnet.export(m, "f32"))
+        lm.set_think(12)
+        lm.prefill(x[0].numpy())
+        assert lm.thoughts_used() == want
+        m.think_k = want
+        with torch.no_grad():
+            ref = m(x)[0][0, -1].numpy()
+        assert np.abs(lm.logits - ref).max() < 1e-4

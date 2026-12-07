@@ -204,6 +204,7 @@ impl Session {
                 hm[1] as i32,
                 if b.has("pool.w") { Some(b.mat("pool", do_, do_, po, fmt)?) } else { None },
                 if b.has("think.w") { Some((b.mat("think", dm, dm, pm, fmt)?, b.ptr("think_emb")? as *const f32)) } else { None },
+                if b.has("halt_w") { Some((b.ptr("halt_w")? as *const f32, unsafe { *(b.ptr("halt_b")? as *const f32) })) } else { None },
             ));
             let mut m = m;
             if b.has("hthink") {

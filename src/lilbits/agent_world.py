@@ -684,7 +684,7 @@ def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, tempera
                 w = wit.decode("utf-8", errors="replace")
                 if len(calls) >= max_calls and HARD_BUDGET:  # over the call budget: the episode ends with no answer
                     calls.append((w, "over budget"))
-                    return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": None, "calls": calls, "valid": False}
+                    return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": None, "calls": calls, "valid": False, "thoughts": getattr(lm, "thoughts_used", lambda: 0)()}
                 r = run_tool(p, w, user or p.question) if len(calls) < max_calls else "no calls left"
                 calls.append((w, r))
                 ctx = list((RESULT + r + END + ASSISTANT).encode())
@@ -694,7 +694,7 @@ def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, tempera
                 in_call, wit, turn = False, bytearray(), bytearray()
                 continue
             text = turn.decode("utf-8", errors="replace")
-            return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": text, "calls": calls, "valid": True}
+            return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": text, "calls": calls, "valid": True, "thoughts": getattr(lm, "thoughts_used", lambda: 0)()}
         if b == ord(CALL) and not in_call:
             in_call = True
         elif in_call:
@@ -702,7 +702,7 @@ def rollout(lm, p: Problem, rng, max_calls: int = 2, max_new: int = 400, tempera
         else:
             turn.append(b)
         logits = lm.prefill([b])
-    return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": None, "calls": calls, "valid": False}
+    return {"seq": bytes(seq), "mask": mask, "lp": lp, "answer": None, "calls": calls, "valid": False, "thoughts": getattr(lm, "thoughts_used", lambda: 0)()}
 
 
 _AW: dict = {}
