@@ -125,6 +125,11 @@ Grassmann inner network (4 x 384, offsets 1-16 chunks). Muon, same data / seed /
 | space 10M | **1.384** | **1.376** | **0.757** | 2.47 |
 | 2-stage, GDN word + inner (w256) | 1.475 | 1.468 | 0.908 | 1.81 |
 | 2-stage, Grassmann word + inner | 1.535 | 1.530 | 1.072 | 1.62 |
+| same + 2 GDN byte-encoder blocks (`10m_h2g_enc3`, 10.30M) | 1.433 | 1.424 | 0.965 | 2.17 |
 
 The learned second level already costs ~0.09; Grassmann above the byte level costs another ~0.06 (Hermes +0.16).
-Not taken to the engine.
+Not taken to the engine. Moving +400K params into the byte encoder (1 -> 3 GDN blocks) recovers 0.10 of the 0.15
+(engine stand-in with the same MACs: 21.3K vs 21.8K B/s decode, so no speed gain; state ~140 vs 721 KiB). Byte-encoder
+depth is the biggest lever seen in this family. Rust decode bench (`rust/lilbits_fused/src/bin/grass_bench.rs`): a
+Grassmann block is 15-25% faster than a GDN block at the same width only because it has ~18% fewer weights; per weight
+byte both run ~20 KB/us; state 0.64 KB vs 20-110 KB.

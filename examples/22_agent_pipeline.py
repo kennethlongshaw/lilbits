@@ -62,6 +62,8 @@ SIZES["10m_h2_wide"] = {**SIZES["10m_h2"], "n_main": 1, "n_main_dec": 1, "inner_
 SIZES["10m_h2g"] = {"d_outer": 128, "d_main": 256, "n_main": 2, "n_main_dec": 1, "heads_outer": 4, "heads_main": 4,
                     "inner_layers": 4, "d_inner": 384, "heads_inner": 6, "inner_ratio": 3.0,
                     "main_mixer": "grassmann", "inner_mixer": "grassmann"}
+# 10m_h2g + 400K params in the byte encoder (GDN, where the context lives): 1 -> 3 blocks; 10.30M, 2.05 MMAC / byte
+SIZES["10m_h2g_enc3"] = {**SIZES["10m_h2g"], "n_enc": 3}
 SIZES["10m_h2_w256"] = {**SIZES["10m_h2"], "d_main": 256, "heads_main": 4, "n_main": 2, "n_main_dec": 1,
                         "inner_layers": 4, "d_inner": 384, "heads_inner": 6}  # 11.64M, 1.81
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
