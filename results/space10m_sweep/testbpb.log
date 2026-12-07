@@ -1,0 +1,18 @@
+runs/sweep10m/lr6e3.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.382 bpb, 5.96 bytes / patch
+runs/sweep10m/lr6e3.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.760 bpb, 6.57 bytes / patch
+runs/sweep10m/enc2dec2.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.361 bpb, 5.96 bytes / patch
+runs/sweep10m/enc2dec2.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.720 bpb, 6.57 bytes / patch
+runs/sweep10m/align_end.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.356 bpb, 5.96 bytes / patch
+runs/sweep10m/align_end.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.728 bpb, 6.57 bytes / patch
+runs/sweep10m/pool.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.338 bpb, 5.96 bytes / patch
+runs/sweep10m/pool.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.699 bpb, 6.57 bytes / patch
+runs/sweep10m/mtp3.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.410 bpb, 5.96 bytes / patch
+runs/sweep10m/mtp3.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.830 bpb, 6.57 bytes / patch
+runs/sweep10m/wide5x384.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.398 bpb, 5.96 bytes / patch
+runs/sweep10m/wide5x384.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.778 bpb, 6.57 bytes / patch
+runs/sweep10m/h4mlp.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.382 bpb, 5.96 bytes / patch
+runs/sweep10m/h4mlp.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.759 bpb, 6.57 bytes / patch
+runs/sweep10m/maxp12.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.387 bpb, 5.85 bytes / patch
+runs/sweep10m/maxp12.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.766 bpb, 6.25 bytes / patch
+runs/sweep10m/warm10wd0.pt: WikiText-103 test, 1.24 MB in 4096-byte windows: 1.381 bpb, 5.96 bytes / patch
+runs/sweep10m/warm10wd0.pt: Hermes FC test, 1.79 MB in 4096-byte windows: 0.749 bpb, 6.57 bytes / patch

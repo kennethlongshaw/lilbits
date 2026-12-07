@@ -160,7 +160,7 @@ def make_opt(model, hp: dict):
     mu = [q for n, q in model.named_parameters() if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b")]
     ids = {id(q) for q in mu}
     rest = [q for q in model.parameters() if id(q) not in ids]
-    return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp["wd"], compile_ns=bool(hp.get("compile")),
+    return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp.get("muon_wd", hp["wd"]), compile_ns=bool(hp.get("compile")),
                                  cuda_graph=bool(hp.get("compile"))),
                     torch.optim.AdamW(rest, lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True))
 
@@ -227,7 +227,8 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                     rows.append(data[ix + torch.arange(L + 1, device=dev)])
             x = torch.cat(rows).long()
             for grp in opt.param_groups:
-                grp["lr"] = hp["lr_fn"](step - 1, steps) if "lr_fn" in hp else ex20.fl.lr_at(step - 1, steps, hp["lr"])
+                grp["lr"] = (hp["lr_fn"](step - 1, steps) if "lr_fn" in hp
+                             else ex20.fl.lr_at(step - 1, steps, hp["lr"], hp.get("warmup", 0.05)))
             mb = hp.get("micro_bytes", len(x) * L)
             mb = mb.get(L, min(mb.values())) if isinstance(mb, dict) else mb  # per window length (from `tune mem`)
             k = max(1, len(x) * L // mb)  # gradient accumulation over k micro-batches
@@ -299,6 +300,16 @@ def cmd_pretrain(a) -> dict:
         S1["tools_frac"] = a.tools_frac
     if getattr(a, "optim", "adamw") != "adamw":
         S1["optim"] = a.optim
+    if getattr(a, "warmup", 0):
+        S1["warmup"] = a.warmup
+    if getattr(a, "muon_wd", None) is not None:
+        S1["muon_wd"] = a.muon_wd
+    for kv in getattr(a, "set", None) or []:  # model config overrides, key=value (value parsed as JSON if it can be)
+        k, v = kv.split("=", 1)
+        try:
+            cfg[k] = json.loads(v)
+        except ValueError:
+            cfg[k] = v
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
@@ -1060,6 +1071,9 @@ def main() -> None:
     p.add_argument("--patching", choices=("space", "learned"), default="space",
                    help="learned: H-Net dynamic chunking (router + ratio loss + smoothing) instead of the space rule")
     p.add_argument("--ratio-weight", type=float, default=0, help="with --patching learned (default 0.03)")
+    p.add_argument("--set", nargs="*", help="model config overrides, e.g. n_enc=2 align=end max_patch=12")
+    p.add_argument("--warmup", type=float, default=0, help="warmup fraction of steps (default 0.05)")
+    p.add_argument("--muon-wd", type=float, default=None, help="weight decay on the Muon matrices (default --wd)")
     p.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw",
                    help="muon_ds: DeepSeek-V4 Muon on the 2D block matrices, AdamW on the rest")
     m = sub.add_parser("midtrain", help="stage 2")

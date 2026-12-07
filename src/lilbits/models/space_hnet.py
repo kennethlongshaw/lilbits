@@ -71,6 +71,13 @@ class SpaceHNetConfig:
     inner_rank: int = 10
     chunk_skip: bool = True  # False: no linear skip from the word encoder around the inner network (words get only
     # their chunk's output, so the chunks carry everything; the byte-level skip stays)
+    # patch_pool: the main network's input at a patch start also gets W_pool mean(encoder states of the previous
+    # patch) (all before the boundary byte, so causal; W_pool zero-init: starts as the plain model). Torch only.
+    patch_pool: bool = False
+    # mtp > 0: training-only heads predicting bytes t+2 .. t+1+mtp from the decoder output (RMSNorm(W_k y) through the
+    # tied embedding), loss weight mtp_weight; their gradient is added, the returned loss stays next-byte CE
+    mtp: int = 0
+    mtp_weight: float = 0.3
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -229,6 +236,18 @@ class SpaceHNet(nn.Module):
                                               for _ in range(cfg.n_main_dec))  # fmt: skip
             else:
                 self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+        self._extras()
+
+    def _extras(self) -> None:
+        cfg, do = self.cfg, self.cfg.d_outer
+        self.pool = None
+        if cfg.patch_pool:
+            self.pool = nn.Linear(do, do, bias=False)
+            nn.init.zeros_(self.pool.weight)
+        self.mtp_heads = None
+        if cfg.mtp:
+            self.mtp_heads = nn.ModuleList(nn.Sequential(nn.Linear(do, do, bias=False), nn.RMSNorm(do))
+                                           for _ in range(cfg.mtp))  # fmt: skip
 
     def _outer_stack(self, n: int) -> nn.ModuleList:
         cfg = self.cfg
@@ -260,6 +279,12 @@ class SpaceHNet(nn.Module):
         # end (causal main network: padding after a row's last patch never reaches its real patches)
         slot = torch.where(b, pid, torch.full_like(pid, n))
         hb = h.new_zeros(B, n + 1, h.shape[-1]).scatter(1, slot[..., None].expand_as(h), h)[:, :n]
+        if self.pool is not None:  # + W_pool mean of the previous patch's encoder states (all before this boundary)
+            idx = pid[..., None].expand_as(h)
+            tot = h.new_zeros(B, n, h.shape[-1]).scatter_add(1, idx, h)
+            cnt = h.new_zeros(B, n, 1).scatter_add(1, pid[..., None], torch.ones_like(h[..., :1]))
+            mean = tot / cnt.clamp_min(1)
+            hb = hb + self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
         u = self.up(self.n_up(hb))
         z, _ = _run(self.main, u, None)
         for _ in range(self.cfg.main_loops - 1):
@@ -281,6 +306,8 @@ class SpaceHNet(nn.Module):
             st["ratio_loss"] = DynamicChunker.ratio_loss(p, b, self.cfg.target_ratio)
         y, _ = _run(self.decoder, y + self.residual(h), None)
         logits = self.norm(y) @ self.embed.weight.t()
+        if self.mtp_heads is not None and self.training:
+            st["hidden"] = y
         return logits, st
 
     def loss(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
@@ -293,6 +320,13 @@ class SpaceHNet(nn.Module):
         if "ratio_loss2" in st:
             r = st["ratio_loss2"]
             ce = ce + self.cfg.inner_ratio_weight * (r - r.detach())
+        if "hidden" in st:  # multi-byte prediction: head k predicts byte t+1+k (training only)
+            y, aux = st.pop("hidden"), 0.0
+            for k, head in enumerate(self.mtp_heads, 1):
+                lk = head(y[:, :-k]) @ self.embed.weight.t()
+                aux = aux + F.cross_entropy(lk.flatten(0, 1), x[:, 1 + k :].flatten())
+            aux = aux / len(self.mtp_heads)
+            ce = ce + self.cfg.mtp_weight * (aux - aux.detach())
         return ce, st
 
     def macs_per_byte(self, bytes_per_patch: float) -> float:
