@@ -67,6 +67,8 @@ class SpaceHNetConfig:
     n_main_dec: int = 2
     inner_ratio: float = 3.0
     inner_ratio_weight: float = 0.3
+    inner_mixer: str = "gdn"  # gdn | grassmann (offsets over chunks; per-offset projections)
+    inner_rank: int = 10
     chunk_skip: bool = True  # False: no linear skip from the word encoder around the inner network (words get only
     # their chunk's output, so the chunks carry everything; the byte-level skip stays)
     patching: str = "space"  # space | learned
@@ -130,11 +132,11 @@ class ChunkLevel(nn.Module):
     added to the input. `valid` (B, n) marks real positions (padding after them gets no boundaries)."""
 
     def __init__(self, d: int, d_inner: int, heads: int, n_inner: int, conv_size: int, target: float,
-                 skip: bool = True):
+                 skip: bool = True, inner: nn.ModuleList | None = None):
         super().__init__()
         self.router = DynamicChunker(d)
         self.n_up, self.up = nn.RMSNorm(d), nn.Linear(d, d_inner, bias=False)
-        self.inner = _gdn_stack(n_inner, d_inner, heads, conv_size)
+        self.inner = inner if inner is not None else _gdn_stack(n_inner, d_inner, heads, conv_size)
         self.n_down, self.down = nn.RMSNorm(d_inner), nn.Linear(d_inner, d, bias=False)
         self.residual = nn.Linear(d, d, bias=False) if skip else None
         self.target = target
@@ -212,9 +214,19 @@ class SpaceHNet(nn.Module):
         self.router = DynamicChunker(do) if cfg.patching == "learned" else None
         self.level2 = None
         if cfg.inner_layers:
+            inner = None
+            if cfg.inner_mixer == "grassmann":
+                inner = nn.ModuleList(GrassmannBlock(cfg.d_inner, cfg.inner_rank, cfg.main_offsets, True)
+                                      for _ in range(cfg.inner_layers))  # fmt: skip
+            elif cfg.inner_mixer != "gdn":
+                raise ValueError(f"inner_mixer must be gdn or grassmann, not {cfg.inner_mixer!r}")
             self.level2 = ChunkLevel(dm, cfg.d_inner, cfg.heads_inner, cfg.inner_layers, cfg.conv_size, cfg.inner_ratio,
-                                     cfg.chunk_skip)
-            self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+                                     cfg.chunk_skip, inner)
+            if cfg.main_mixer == "grassmann":  # the word decoder mixes like the word encoder
+                self.main_dec = nn.ModuleList(GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset)
+                                              for _ in range(cfg.n_main_dec))  # fmt: skip
+            else:
+                self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
 
     def _outer_stack(self, n: int) -> nn.ModuleList:
         cfg = self.cfg

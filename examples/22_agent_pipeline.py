@@ -57,6 +57,11 @@ SIZES["10m_h2_noskip"] = {**SIZES["10m_h2"], "chunk_skip": False}  # no word-lev
 SIZES["10m_h2_r2"] = {**SIZES["10m_h2"], "inner_ratio": 2.0}  # chunks of ~2 words: 2.14 MMAC / byte
 SIZES["10m_h2_wide"] = {**SIZES["10m_h2"], "n_main": 1, "n_main_dec": 1, "inner_layers": 4, "d_inner": 352,
                         "heads_inner": 11}  # thin word level, wide inner: 10.65M, 1.78
+# space patches (GDN per byte) -> word level + learned chunk level, both Grassmann (per-offset, rank 10; offsets 1-16
+# words / chunks back): 9.88M params, 1.62 MMAC / byte of linears, fixed small state above the byte level
+SIZES["10m_h2g"] = {"d_outer": 128, "d_main": 256, "n_main": 2, "n_main_dec": 1, "heads_outer": 4, "heads_main": 4,
+                    "inner_layers": 4, "d_inner": 384, "heads_inner": 6, "inner_ratio": 3.0,
+                    "main_mixer": "grassmann", "inner_mixer": "grassmann"}
 SIZES["10m_h2_w256"] = {**SIZES["10m_h2"], "d_main": 256, "heads_main": 4, "n_main": 2, "n_main_dec": 1,
                         "inner_layers": 4, "d_inner": 384, "heads_inner": 6}  # 11.64M, 1.81
 # --fast (stages 1-2): bf16 autocast, torch.compile, 256 KB steps; with the `fast` extra (fla-core's fused GDN kernel)
