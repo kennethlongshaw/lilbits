@@ -1,0 +1,42 @@
+{
+ "knights_knaves/L0": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.23
+ },
+ "circuit_logic/L0": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.35
+ },
+ "mini_sudoku/L0": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.27
+ },
+ "course_schedule/L0": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.08
+ },
+ "knights_knaves/L1": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.18
+ },
+ "circuit_logic/L1": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.28
+ },
+ "mini_sudoku/L1": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.26
+ },
+ "course_schedule/L1": {
+  "pass@1": 0.0,
+  "pass@16": 0.0,
+  "ended": 0.1
+ }
+}

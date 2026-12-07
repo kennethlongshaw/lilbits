@@ -37,3 +37,10 @@ bpb of the second half:
 No: next-byte loss gives thoughts nothing to do. They collapse to one fixed point, more thoughts never help, and
 training with them costs 0.026 bpb at K = 0 (and 2.8x the step time). Thinking has to be taught by SFT (trace targets)
 and RL.
+
+## GRPO straight from the pretrained model? (`pass_at_k.py`)
+
+The pretrained pool + enc 2 / dec 2 model, one-shot prompt (a solved train problem of the same task, then the test
+question), 16 samples at temperature 1, 25 problems per task at L0 and L1: pass@1 = pass@16 = 0 for every task.
+Only 8-35% of samples even end their turn; they continue in pretraining styles (Hermes tool calls, prose). GRPO needs
+groups with mixed rewards, so from this base it has no signal: SFT (or a format bootstrap) is needed first.
