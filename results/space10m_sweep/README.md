@@ -21,3 +21,10 @@ in 4 KB windows, Hermes FC test). Run-to-run noise (two identical Muon runs): ~0
 Three clear wins, each at the same parameter count and inference cost: pooling the previous patch into the main input,
 stepping the main network after the word ends, and moving one block from decoder to encoder. Follow-ups
 (`followup.sh`): the three stacked, and the same with encoder 3 / decoder 1.
+
+| stack | WikiText | Hermes |
+|---|---|---|
+| pool + align end + enc 2 / dec 2 (`stack3`) | 1.342 | **0.678** |
+
+Stacked, the three do not add up on WikiText (1.342 vs pool alone 1.338, within noise) but Hermes improves further
+(0.678 vs 0.699): pooling and end alignment both give the main network the whole finished word, so they overlap.
