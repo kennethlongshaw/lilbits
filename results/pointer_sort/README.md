@@ -1,4 +1,4 @@
-# A pointer network sorts the text before prediction (example 23)
+# A pointer network sorts the text before prediction (example 24)
 
 Question: if a pointer network puts the input in a different order before the patch-level network reads it, does a
 tiny byte LM predict better at equal params?
@@ -12,7 +12,7 @@ They cost 1-4% more MACs per byte, and the two-pass readers train 7-11% slower t
 
 ## Setup
 
-`examples/23_pointer_sort.py`, models in `src/lilbits/models/pointer_sort.py`. Every model is a two-level GDN byte
+`examples/24_pointer_sort.py`, models in `src/lilbits/models/pointer_sort.py`. Every model is a two-level GDN byte
 LM with the flagship H-Net's widths (outer 64, main 96, 4 heads, conv 1). Each was pretrained from scratch on the
 FineWeb-Edu train split for 20 bytes per own parameter (batch 16 x 256, ~3,600 steps, ~0.15 epochs). Training used
 DeepSeek Muon on the 2D linears, AdamW on the rest, lr 3e-3 with warmup and cosine, on CPU. bpb is measured on
@@ -101,10 +101,10 @@ real decode numbers. Every arm's fixed decode state is 52 KB in FP32.
 
 ```bash
 for m in none sort reverse ptr ptr2 ssort2 c_none c_ptr c_ptr2 c_ssort2 hnet; do
-  uv run python examples/23_pointer_sort.py --mode train --models $m --bytes-per-param 20 --ckpt runs/ps/$m.pt
+  uv run python examples/24_pointer_sort.py --mode train --models $m --bytes-per-param 20 --ckpt runs/ps/$m.pt
 done
-uv run python examples/23_pointer_sort.py --mode test --ckpt runs/ps/ptr.pt
-uv run python examples/23_pointer_sort.py --mode infer --gen 2048 --prompt 4096 --ckpt runs/ps/ptr.pt
+uv run python examples/24_pointer_sort.py --mode test --ckpt runs/ps/ptr.pt
+uv run python examples/24_pointer_sort.py --mode infer --gen 2048 --prompt 4096 --ckpt runs/ps/ptr.pt
 ```
 
 Each training run takes ~50 min on one CPU core. Raw metrics: `runs.json` (seed 0: train / test / infer / size),

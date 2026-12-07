@@ -34,8 +34,8 @@ infer   batch 1, 1 thread, PyTorch eager: encode (one parallel forward over a --
         streaming decode (one byte per call with carried GDN states, bytes/s and ms/byte); linear MACs per byte,
         fixed decode state bytes, peak RSS
 
-uv run python examples/23_pointer_sort.py                                          # smoke run, all models
-uv run python examples/23_pointer_sort.py --models ptr --bytes-per-param 10 --ckpt runs/ptr/ptr.pt
+uv run python examples/24_pointer_sort.py                                          # smoke run, all models
+uv run python examples/24_pointer_sort.py --models ptr --bytes-per-param 10 --ckpt runs/ptr/ptr.pt
 """
 
 from __future__ import annotations
@@ -275,7 +275,7 @@ def infer_fn(models, args):
 
 
 EXAMPLE = Example(
-    "23_pointer_sort", __doc__ or "", add_args, build, train_fn, test_fn, infer_fn,
+    "24_pointer_sort", __doc__ or "", add_args, build, train_fn, test_fn, infer_fn,
     runtime_args=("prompt", "gen", "eval_batches"),
 )  # fmt: skip
 
