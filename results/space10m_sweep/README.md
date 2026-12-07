@@ -28,3 +28,6 @@ stepping the main network after the word ends, and moving one block from decoder
 
 Stacked, the three do not add up on WikiText (1.342 vs pool alone 1.338, within noise) but Hermes improves further
 (0.678 vs 0.699): pooling and end alignment both give the main network the whole finished word, so they overlap.
+| same with encoder 3 / decoder 1 (`stack3_e3d1`) | 1.341 | 0.677 |
+
+Encoder 3 / decoder 1 ties encoder 2 / decoder 2 inside the stack.
