@@ -164,11 +164,11 @@ class GrassmannBlock(nn.Module):
     """Pre-norm residual block like StatefulBlock, Grassmann mixing instead of GDN: h + (mix(x) - x) with
     x = RMSNorm(h) (the gate's update), then h + SwiGLU(RMSNorm(h)). State: the mixer's fixed z history."""
 
-    def __init__(self, d: int, rank: int, offsets, per_offset: bool):
+    def __init__(self, d: int, rank: int, offsets, per_offset: bool, mlp_hidden: int | None = None):
         super().__init__()
         self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
         self.mixer = GrassmannMixer(d, rank, tuple(offsets), per_offset=per_offset)
-        self.mlp = SwiGLU(d, int(d * 8 / 3) // 8 * 8, lambda i, o: nn.Linear(i, o, bias=False))
+        self.mlp = SwiGLU(d, mlp_hidden or int(d * 8 / 3) // 8 * 8, lambda i, o: nn.Linear(i, o, bias=False))
 
     def forward(self, x: torch.Tensor, state=None):
         n = self.n1(x)
@@ -198,7 +198,8 @@ class SpaceHNet(nn.Module):
         self.up = nn.Linear(do, dm, bias=False)
         if cfg.main_mixer == "grassmann":
             self.main = nn.ModuleList(
-                GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset) for _ in range(cfg.n_main)
+                GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset, cfg.main_mlp or None)
+                for _ in range(cfg.n_main)
             )
         elif cfg.main_mixer == "gdn":
             self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
@@ -223,7 +224,8 @@ class SpaceHNet(nn.Module):
             self.level2 = ChunkLevel(dm, cfg.d_inner, cfg.heads_inner, cfg.inner_layers, cfg.conv_size, cfg.inner_ratio,
                                      cfg.chunk_skip, inner)
             if cfg.main_mixer == "grassmann":  # the word decoder mixes like the word encoder
-                self.main_dec = nn.ModuleList(GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset)
+                self.main_dec = nn.ModuleList(GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset,
+                                                            cfg.main_mlp or None)
                                               for _ in range(cfg.n_main_dec))  # fmt: skip
             else:
                 self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)

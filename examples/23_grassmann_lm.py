@@ -11,10 +11,10 @@ Models (models/grassmann_lm.py, the paper's post-LN backbone; both have learned 
                   --per-offset gives each offset its own Plücker projection (not in the paper; it closes most of the
                   gap to attention, results/grassmann/README.md)
 
-    uv run python examples/20_grassmann_lm.py train runs/grass/attn.pt --arch attention
-    uv run python examples/20_grassmann_lm.py train runs/grass/g32.pt --arch grassmann --rank 32
-    uv run python examples/20_grassmann_lm.py speed --arch attention --out runs/grass/speed.jsonl   # prefill, decode
-    uv run python examples/20_grassmann_lm.py table runs/grass/*.pt
+    uv run python examples/23_grassmann_lm.py train runs/grass/attn.pt --arch attention
+    uv run python examples/23_grassmann_lm.py train runs/grass/g32.pt --arch grassmann --rank 32
+    uv run python examples/23_grassmann_lm.py speed --arch attention --out runs/grass/speed.jsonl   # prefill, decode
+    uv run python examples/23_grassmann_lm.py table runs/grass/*.pt
 
 Training is the flagship's loop: FineWeb-Edu bytes, batch 16 x 256, AdamW (0.9, 0.95), wd 0.01, warmup + cosine,
 grad clip 1.0, --bytes-per-param 20 by default, one thread. Held-out bpb: 64 batches of 8 x 256 from the test split.

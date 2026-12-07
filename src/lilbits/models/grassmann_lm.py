@@ -1,4 +1,4 @@
-"""Byte LMs for the Causal Grassmann vs attention comparison (examples/20_grassmann_lm.py).
+"""Byte LMs for the Causal Grassmann vs attention comparison (examples/23_grassmann_lm.py).
 
 Both follow the paper's backbone (arXiv:2512.19428, sec. 3): tied byte embedding + learned absolute positions, N
 post-LayerNorm layers with a GELU FFN of width 4d, final LayerNorm, tied head. Only the mixing step differs:

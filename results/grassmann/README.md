@@ -1,6 +1,6 @@
 # Causal Grassmann mixing vs attention (2026-12-02, FineWeb-Edu bytes)
 
-`examples/20_grassmann_lm.py`, mixer in `src/lilbits/mixers/grassmann.py`, models in `src/lilbits/models/grassmann_lm.py`,
+`examples/23_grassmann_lm.py`, mixer in `src/lilbits/mixers/grassmann.py`, models in `src/lilbits/models/grassmann_lm.py`,
 tests in `tests/test_grassmann.py`. Paper: Zhang Chong, *Attention Is Not What You Need: Grassmann Flows as an
 Attention-Free Alternative for Sequence Modeling*, arXiv:2512.19428.
 
@@ -83,11 +83,11 @@ not comparable to the Rust engine's 76K B/s decode for the flagship. Small diffe
 
 ## Reproduce
 
-    uv run python examples/20_grassmann_lm.py train runs/grass/attn.pt --arch attention
-    uv run python examples/20_grassmann_lm.py train runs/grass/g22.pt --arch grassmann --rank 22
-    uv run python examples/20_grassmann_lm.py train runs/grass/g10_per.pt --arch grassmann --rank 10 --per-offset
-    uv run python examples/20_grassmann_lm.py speed --arch grassmann --rank 10 --per-offset --out runs/grass/speed.jsonl
-    uv run python examples/20_grassmann_lm.py table runs/grass/*.pt
+    uv run python examples/23_grassmann_lm.py train runs/grass/attn.pt --arch attention
+    uv run python examples/23_grassmann_lm.py train runs/grass/g22.pt --arch grassmann --rank 22
+    uv run python examples/23_grassmann_lm.py train runs/grass/g10_per.pt --arch grassmann --rank 10 --per-offset
+    uv run python examples/23_grassmann_lm.py speed --arch grassmann --rank 10 --per-offset --out runs/grass/speed.jsonl
+    uv run python examples/23_grassmann_lm.py table runs/grass/*.pt
 
 Raw results: `runs.json` (every run, with loss curves) and `speed.jsonl`.
 
