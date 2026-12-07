@@ -28,6 +28,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from lilbits.layers.ffn import SwiGLU
+from lilbits.mixers.grassmann import GrassmannMixer
 from lilbits.models.byte_latent import DynamicChunker, cap_patches, spacelike
 from lilbits.models.decision import StatefulBlock
 
@@ -70,6 +72,16 @@ class SpaceHNetConfig:
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
+    # main network mixer: "gdn", or "grassmann" (mixers/grassmann.py: Plücker features of (z_{p-D}, z_p) over patch
+    # offsets D, so offset 16 reaches ~16 words back; per-offset projections, see results/grassmann)
+    main_mixer: str = "gdn"
+    main_rank: int = 10
+    main_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
+    main_per_offset: bool = True
+    # encoder / decoder mixer (per byte): "gdn" or "grassmann" (byte offsets; per-offset projections)
+    outer_mixer: str = "gdn"
+    outer_rank: int = 8
+    outer_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
 
 
 def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
@@ -146,6 +158,23 @@ class ChunkLevel(nn.Module):
         return (y if self.residual is None else y + self.residual(h)), {"ratio_loss": ratio, "patches_per_chunk": (v.sum() / b.sum()).item()}
 
 
+class GrassmannBlock(nn.Module):
+    """Pre-norm residual block like StatefulBlock, Grassmann mixing instead of GDN: h + (mix(x) - x) with
+    x = RMSNorm(h) (the gate's update), then h + SwiGLU(RMSNorm(h)). State: the mixer's fixed z history."""
+
+    def __init__(self, d: int, rank: int, offsets, per_offset: bool):
+        super().__init__()
+        self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
+        self.mixer = GrassmannMixer(d, rank, tuple(offsets), per_offset=per_offset)
+        self.mlp = SwiGLU(d, int(d * 8 / 3) // 8 * 8, lambda i, o: nn.Linear(i, o, bias=False))
+
+    def forward(self, x: torch.Tensor, state=None):
+        n = self.n1(x)
+        m, state = self.mixer(n, state, return_state=True)
+        x = x + m - n
+        return x + self.mlp(self.n2(x)), state
+
+
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
     states = states or [None] * len(blocks)
     new = []
@@ -162,14 +191,21 @@ class SpaceHNet(nn.Module):
         do, dm = cfg.d_outer, cfg.d_main
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
-        self.encoder = _gdn_stack(cfg.n_enc, do, cfg.heads_outer, cfg.conv_size)
+        self.encoder = self._outer_stack(cfg.n_enc)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
-        self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+        if cfg.main_mixer == "grassmann":
+            self.main = nn.ModuleList(
+                GrassmannBlock(dm, cfg.main_rank, cfg.main_offsets, cfg.main_per_offset) for _ in range(cfg.n_main)
+            )
+        elif cfg.main_mixer == "gdn":
+            self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+        else:
+            raise ValueError(f"main_mixer must be gdn or grassmann, not {cfg.main_mixer!r}")
         self.n_down = nn.RMSNorm(dm)
         self.down = nn.Linear(dm, do, bias=False)
         self.residual = nn.Linear(do, do, bias=False)
-        self.decoder = _gdn_stack(cfg.n_dec, do, cfg.heads_outer, cfg.conv_size)
+        self.decoder = self._outer_stack(cfg.n_dec)
         self.norm = nn.RMSNorm(do)
         if cfg.patching not in ("space", "learned"):
             raise ValueError(f"patching must be space or learned, not {cfg.patching!r}")
@@ -179,6 +215,14 @@ class SpaceHNet(nn.Module):
             self.level2 = ChunkLevel(dm, cfg.d_inner, cfg.heads_inner, cfg.inner_layers, cfg.conv_size, cfg.inner_ratio,
                                      cfg.chunk_skip)
             self.main_dec = _gdn_stack(cfg.n_main_dec, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+
+    def _outer_stack(self, n: int) -> nn.ModuleList:
+        cfg = self.cfg
+        if cfg.outer_mixer == "grassmann":
+            return nn.ModuleList(GrassmannBlock(cfg.d_outer, cfg.outer_rank, cfg.outer_offsets, True) for _ in range(n))
+        if cfg.outer_mixer != "gdn":
+            raise ValueError(f"outer_mixer must be gdn or grassmann, not {cfg.outer_mixer!r}")
+        return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.conv_size)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         return boundaries(x, self.cfg.align, self.cfg.max_patch)
