@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  dense-2                          {params: 509024, fp16_bytes: 1018048, int8_bytes_approx: 509024, loops_1: {decode_state_bytes: 36864, prefill_bytes_per_s: 1.376e+04, decode_ms_per_byte: 2.425, decode_cpu_ms_per_byte: 2.697, active_weights_per_byte: 508928}, sample:  States (1999). The state of the Constitution of the Constan, wall_s: 0.5344, cpu_s: 0.5972, cpu_util: 1.117, peak_extra_mib: 15.36}
+  wall_s                           0.7008
+  cpu_s                            0.7646
+  cpu_util                         1.091
+  peak_extra_mib                   26.52
+
+== size ==
+  dense-2                          {params: 509024, weight_ram_bytes: 2036096, deployed_bytes: 1.018e+06}
+  checkpoint_file_bytes            2062533
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "dense-2": {"params": 509024, "fp16_bytes": 1018048, "int8_bytes_approx": 509024, "loops_1": {"decode_state_bytes": 36864, "prefill_bytes_per_s": 13763.416440925555, "decode_ms_per_byte": 2.425193687500382, "decode_cpu_ms_per_byte": 2.6971585859375016, "active_weights_per_byte": 508928}, "sample": " States (1999). The state of the Constitution of the Constan", "wall_s": 0.5343793789998017, "cpu_s": 0.5971664529999998, "cpu_util": 1.117495316001371, "peak_extra_mib": 15.36328125}, "wall_s": 0.7008465689996228, "cpu_s": 0.7646463369999998, "cpu_util": 1.0910324325214915, "peak_extra_mib": 26.515625}, "size": {"dense-2": {"params": 509024, "weight_ram_bytes": 2036096, "deployed_bytes": 1018048.0}, "checkpoint_file_bytes": 2062533}}

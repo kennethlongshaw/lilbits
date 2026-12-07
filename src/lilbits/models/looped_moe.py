@@ -135,17 +135,24 @@ class LoopMoE(nn.Module):
 class MidBlock(nn.Module):
     """GDN + MoE. recipe=True: sandwich norms (pre and post each sublayer)."""
 
-    def __init__(self, d, heads, n_exp, hidden, k, max_loops, hyper, recipe, per_expert=False):
+    def __init__(self, d, heads, n_exp, hidden, k, max_loops, hyper, recipe, per_expert=False, unique_mixers=False):
         super().__init__()
         self.blk = StatefulBlock(d, heads, _lin, "gdn")
         del self.blk.mlp
+        # unique_mixers: every loop has its own GDN token mixer; only the MoE FFN is shared across loops
+        self.mixers = (
+            nn.ModuleList(StatefulBlock(d, heads, _lin, "gdn").mixer for _ in range(max_loops - 1))
+            if unique_mixers
+            else None
+        )
         self.moe = LoopMoE(d, n_exp, hidden, k, max_loops, hyper, per_expert)
         self.recipe = recipe
         if recipe:
             self.post1, self.post2 = nn.RMSNorm(d), nn.RMSNorm(d)
 
     def forward(self, x, state, l, hyper_on, stats):
-        y, state = self.blk.mixer(self.blk.n1(x), initial_state=state, return_state=True)
+        mixer = self.blk.mixer if (self.mixers is None or l == 0) else self.mixers[l - 1]
+        y, state = mixer(self.blk.n1(x), initial_state=state, return_state=True)
         x = x + (self.post1(y) if self.recipe else y)
         B, T, d = x.shape
         y, z = self.moe(self.blk.n2(x).reshape(B * T, d), l, hyper_on, stats)
@@ -168,13 +175,15 @@ class LoopedMoELM(nn.Module):
         vocab: int = 256,
         loop_in: str = "norm_add",
         per_expert: bool = False,
+        unique_mixers: bool = False,
     ):
         super().__init__()
         self.embed = nn.Embedding(vocab, d)
         nn.init.normal_(self.embed.weight, std=0.02)
         self.first = StatefulBlock(d, heads, _lin, "gdn")
         self.mids = nn.ModuleList(
-            MidBlock(d, heads, n_exp, exp_hidden, k, max_loops, hyper, recipe, per_expert) for _ in range(n_mid)
+            MidBlock(d, heads, n_exp, exp_hidden, k, max_loops, hyper, recipe, per_expert, unique_mixers)
+            for _ in range(n_mid)
         )
         self.last = StatefulBlock(d, heads, _lin, "gdn")
         self.norm = nn.RMSNorm(d)

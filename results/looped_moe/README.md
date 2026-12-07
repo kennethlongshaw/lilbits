@@ -1,5 +1,9 @@
 # Looped MoE + FiLM hypernetwork (example 20)
 
+**Latest (v3, below): a 530K looped MoE (84% of dense's params) comes within 0.009 bpb of the 630K dense model
+and beats a same-size dense model by 0.044**: each of 4 loops has its own GDN mixer, and one MoE FFN (4 experts, 2
+active) is shared. It reads the same weights per byte as dense but decodes ~2.2x slower in PyTorch eager.
+
 Question: GLM-style looping saves memory by spending more compute, and MoE saves compute without saving memory.
 Does a looped MoE, made "easy to train" with the usual stabilizers plus a FiLM hypernetwork that makes each loop
 act like a different layer, beat plain MoE, dense looped and dense models at the same stored params?
@@ -150,6 +154,45 @@ the gap is 0.009, within noise.
   Staging is a safety net for large runs that can't be restarted, not a quality win.
 - One note on the zero-init: zero-initializing H2 *and* gating the branch with a scalar initialized at 0 (as the
   recipe suggests) gives both a zero gradient, so the hypernetwork would never start. Only H2 is zero-initialized.
+
+## v3: can a smaller looped MoE match dense?
+
+The real question: match the 630K dense model (2.085 bpb) with fewer stored params by looping. No hypernetwork,
+50% of experts active (k = E/2), same 12.4 MB of training bytes as dense. Model names read
+`lm-E<experts>-k<active>-h<expert hidden>-L<loops>[-U1]-<fixed|rand>-<wiring>`; `U1` gives every loop its own
+GDN token mixer and shares only the MoE FFN; `fixed-naive` is a fixed loop count with full backprop and no
+stabilizers (v1's best looping), `rand-adapter` is v2's random-depth wiring. `dense-2` is the plain stack with one
+block fewer (509K), the same-size control. Decode / prefill: batch 1, 1 thread, PyTorch eager, median of 3
+processes, at the deployed loop count; decode state is the fixed GDN state (no KV cache, independent of context).
+
+| model | params (% of dense) | int8 / fp16 | bpb (seeds) | loops | weights read / byte | prefill B/s | decode ms/B | decode state | train s/step |
+|---|---|---|---|---|---|---|---|---|---|
+| dense | 630K (100%) | 0.63 / 1.26 MB | 2.086 / 2.084 | 1 | 630K | 10.9K | 2.79 | 45 KB | 1.05 |
+| dense-2 | 509K (81%) | 0.51 / 1.02 MB | 2.138 | 1 | 509K | 17.6K | 1.84 | 36 KB | 0.80 |
+| moe | 584K (93%) | 0.58 / 1.17 MB | 2.130 / 2.113 | 1 | 510K | 12.1K | 3.74 | 36 KB | 0.93 |
+| lm-E4-k2-h128-L4-fixed-naive | 462K (73%) | 0.46 / 0.92 MB | 2.132 | 4 | 753K | 6.6K | 6.99 | 54 KB | 1.68 |
+| lm-E4-k2-h128-L4-rand-adapter | 482K (76%) | 0.48 / 0.96 MB | 2.136 | 4 | 826K | 7.0K | 8.21 | 54 KB | 1.09 |
+| lm-E8-k4-h64-L4-fixed-naive | 463K (73%) | 0.46 / 0.93 MB | 2.161 | 4 | - | - | - | - | 1.65 |
+| lm-E4-k2-h64-L4-fixed-naive | 389K (62%) | 0.39 / 0.78 MB | 2.181 | 4 | - | - | - | - | 1.66 |
+| lm-E4-k2-h64-L4-U1-fixed-naive | 530K (84%) | 0.53 / 1.06 MB | 2.092 / 2.096 | 4 | 605K | 9.9K | 6.25 | 54 KB | 1.40 |
+| lm-E2-k1-h128-L4-U1-fixed-naive | 530K (84%) | 0.53 / 1.06 MB | 2.117 | 4 | 604K | 7.9K | 6.02 | 54 KB | 1.27 |
+| lm-E4-k2-h64-L3-U1-fixed-naive | 483K (77%) | 0.48 / 0.97 MB | 2.135 | 3 | 521K | 10.4K | 5.00 | 45 KB | 1.24 |
+
+- **Yes, nearly: 530K params (84% of dense) gets 2.094 bpb (2 seeds), 0.009 from dense's 2.085.** The config is a
+  loop of 4 with a unique GDN mixer per loop and one shared MoE FFN of 4 experts × 64 hidden, 2 active. The same-size
+  plain dense model (`dense-2`, 509K) gets 2.138, so the looped MoE buys 0.044 bpb at equal size, and 81-84% of
+  dense's stored size is enough to come within 0.01 of it.
+- **Sharing the token mixer is what held v1 / v2 back.** With the whole GDN + MoE block shared, the best is 2.132 at
+  462K (about the same as the 509K dense control, so still a win per byte stored, but 0.05 from dense). Giving each
+  loop its own mixer (+46K per loop) and sharing only the FFN closes most of the gap. 3 loops (483K) gets 2.135;
+  4 loops is needed.
+- **Expert granularity:** 4 experts / 2 active beat 8 / 4 (2.161 vs 2.132 at equal params) and 2 / 1 (2.117 vs 2.094).
+- **What it costs:** weights read per byte are about the same as dense (605K vs 630K), so FLOPs/byte are equal; prefill
+  is ~10% slower; decode in PyTorch eager is 2.2× slower (6.3 vs 2.8 ms/byte), because 4 loops of small MoE ops pay
+  more per-op overhead than dense's 5 blocks. Decode state is 54 KB vs 45 KB. Training is 1.33× slower per step (full
+  backprop through 4 loops). The fixed-depth models only work at their trained loop count (no early exit).
+- **Seeds:** dense and the 530K winner have 2 seeds each (spread 0.002-0.004); the other rows are one seed, where the
+  spread seen elsewhere in this example is up to 0.017.
 
 ## v2: fixing the implementation (same size, same data)
 

@@ -106,3 +106,14 @@ def test_diversity_loss_reaches_router():
     loss.backward()
     assert m.mids[0].moe.router.weight.grad.abs().sum() > 0
     assert m.mids[0].moe.probs == []
+
+
+def test_unique_mixers_decode_matches_parallel():
+    m = _model(unique_mixers=True, hyper=0, recipe=False)
+    m.eval()
+    assert len(m.mids[0].mixers) == 2
+    prompt = torch.randint(0, 256, (1, 6))
+    gen, _ = m.generate(prompt, 8)
+    with torch.no_grad():
+        logits = m(gen[:, :-1])[0]
+    assert torch.equal(logits[:, 5:].argmax(-1), gen[:, 6:])

@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  lm-E4-k2-h128-L4-fixed-naive     {params: 462432, fp16_bytes: 924864, int8_bytes_approx: 462432, loops_1: {decode_state_bytes: 27648, prefill_bytes_per_s: 1.27e+04, decode_ms_per_byte: 2.985, decode_cpu_ms_per_byte: 3.213, active_weights_per_byte: 388224}, loops_2: {decode_state_bytes: 36864, prefill_bytes_per_s: 1.204e+04, decode_ms_per_byte: 4.002, decode_cpu_ms_per_byte: 4.3, active_weights_per_byte: 509696}, loops_3: {decode_state_bytes: 46080, prefill_bytes_per_s: 9739, decode_ms_per_byte: 5.384, decode_cpu_ms_per_byte: 5.761, active_weights_per_byte: 631168}, loops_4: {decode_state_bytes: 55296, prefill_bytes_per_s: 7905, decode_ms_per_byte: 7.719, decode_cpu_ms_per_byte: 8.324, active_weights_per_byte: 752640}, sample:  States and State of the Constitution of the Constitution of, wall_s: 3.346, cpu_s: 3.599, cpu_util: 1.076, peak_extra_mib: 17.64}
+  wall_s                           3.534
+  cpu_s                            3.787
+  cpu_util                         1.072
+  peak_extra_mib                   28.73
+
+== size ==
+  lm-E4-k2-h128-L4-fixed-naive     {params: 462432, weight_ram_bytes: 1849792, deployed_bytes: 9.249e+05}
+  checkpoint_file_bytes            1870962
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "lm-E4-k2-h128-L4-fixed-naive": {"params": 462432, "fp16_bytes": 924864, "int8_bytes_approx": 462432, "loops_1": {"decode_state_bytes": 27648, "prefill_bytes_per_s": 12704.05894670696, "decode_ms_per_byte": 2.98513836719394, "decode_cpu_ms_per_byte": 3.213394171875002, "active_weights_per_byte": 388224}, "loops_2": {"decode_state_bytes": 36864, "prefill_bytes_per_s": 12043.174403856163, "decode_ms_per_byte": 4.001580921865866, "decode_cpu_ms_per_byte": 4.299958601562497, "active_weights_per_byte": 509696}, "loops_3": {"decode_state_bytes": 46080, "prefill_bytes_per_s": 9739.126094362837, "decode_ms_per_byte": 5.384151906255852, "decode_cpu_ms_per_byte": 5.761207296875001, "active_weights_per_byte": 631168}, "loops_4": {"decode_state_bytes": 55296, "prefill_bytes_per_s": 7904.575836863518, "decode_ms_per_byte": 7.719103109380399, "decode_cpu_ms_per_byte": 8.324354054687497, "active_weights_per_byte": 752640}, "sample": " States and State of the Constitution of the Constitution of", "wall_s": 3.3457895789997565, "cpu_s": 3.599386955, "cpu_util": 1.0757959728226716, "peak_extra_mib": 17.64453125}, "wall_s": 3.5343849239998235, "cpu_s": 3.787386383, "cpu_util": 1.071582882012143, "peak_extra_mib": 28.73046875}, "size": {"lm-E4-k2-h128-L4-fixed-naive": {"params": 462432, "weight_ram_bytes": 1849792, "deployed_bytes": 924864.0}, "checkpoint_file_bytes": 1870962}}

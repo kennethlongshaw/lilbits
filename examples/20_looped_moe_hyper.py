@@ -87,8 +87,38 @@ def _params(m: nn.Module) -> int:
     return sum(p.numel() for p in m.parameters())
 
 
+def parse_spec(name: str) -> dict:
+    """lm-E4-k2-h128-L4-fixed-naive: E experts of hidden h, k active, max L loops, fixed | rand loop count,
+    optional U1 (a unique GDN mixer per loop, only the MoE FFN shared),
+    wiring naive (no boundary norm / re-injection / sandwich) | adapter (v2) | normadd (v1 recipe). No hypernetwork."""
+    parts = name.split("-")[1:]
+    out = {"wiring": parts[-1], "mode": parts[-2]}
+    for p in parts[:-2]:
+        out[p[0]] = int(p[1:])
+    return out
+
+
 def _make(args, name: str, *, mid_hidden: int = 0, experts: int = 0, n_mid: int = 0) -> LoopedMoELM:
     a = args
+    if name.startswith("dense-"):  # dense-N: N + 2 plain GDN + SwiGLU blocks (smaller-dense controls)
+        return LoopedMoELM(a.d, a.heads, 1, int(a.d * 8 / 3) // 8 * 8, 1, 1, int(name[6:]), 0, recipe=False)
+    if name.startswith("lm-"):
+        c = parse_spec(name)
+        recipe = c["wiring"] != "naive"
+        loop_in = {"naive": "none", "adapter": "adapter", "normadd": "norm_add"}[c["wiring"]]
+        return LoopedMoELM(
+            a.d,
+            a.heads,
+            c["E"],
+            c["h"],
+            c["k"],
+            c["L"],
+            1,
+            0,
+            recipe=recipe,
+            loop_in=loop_in,
+            unique_mixers=c.get("U", 0) > 0,
+        )
     if name in ("lmoe_h", "lmoe", "lmoe_cold"):
         return LoopedMoELM(a.d, a.heads, a.experts, a.exp_hidden, a.k, a.loops, 1, a.hyper if name != "lmoe" else 0)
     if name == "lmoe_naive":
@@ -130,7 +160,7 @@ def build(args, meta):
     m = meta.get("matched") or matched(args)
     kw = {"moe": {"experts": m["moe_experts"]}, "dense": {"n_mid": m["dense_mid"]}}
     kw["dloop"] = kw["dloop_h"] = {"mid_hidden": m["dloop_hidden"]}
-    return {name: _make(args, name, **kw.get(name, {})) for name in args.models.split(",")}
+    return {name: _make(args, name, **kw.get(name, {})) for name in args.models.split(",")}  # lm-* specs too
 
 
 @torch.no_grad()
@@ -193,7 +223,13 @@ def train_fn(models, args, fab):
                     tie_into_loop(tie_src, m)
                     cur, tie_src = m, None
                     wrapped, opt = make_opt(m)
-                if name == "lmoe2_h":
+                if name.startswith("lm-"):
+                    c = parse_spec(name)
+                    if c["mode"] == "fixed":
+                        loops, bptt = c["L"], None
+                    else:
+                        loops, bptt = int(torch.randint(1, c["L"] + 1, (1,), generator=g)), args.bptt
+                elif name == "lmoe2_h":
                     loops = 1 if step < a_end else int(torch.randint(1, args.loops + 1, (1,), generator=g))
                     bptt = args.bptt
                 elif name in STAGED:
@@ -282,7 +318,9 @@ def _decode(m, prompt, n, loops):
         tok = logits[:, -1:].argmax(-1)
     for moe in m.moes():
         moe.loads = {}
+    flat = [states[0], *(t for loop in states[1] for t in loop), states[2]]
     return {
+        "decode_state_bytes": sum(t.numel() * t.element_size() for t in flat if t is not None),
         "prefill_bytes_per_s": prompt.shape[1] / pre,
         "decode_ms_per_byte": (time.perf_counter() - t) / n * 1e3,
         "decode_cpu_ms_per_byte": (time.process_time() - c) / n * 1e3,

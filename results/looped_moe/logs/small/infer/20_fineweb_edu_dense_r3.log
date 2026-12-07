@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  dense                            {params: 630112, fp16_bytes: 1260224, int8_bytes_approx: 630112, loops_1: {decode_state_bytes: 46080, prefill_bytes_per_s: 1.077e+04, decode_ms_per_byte: 2.725, decode_cpu_ms_per_byte: 2.89, active_weights_per_byte: 630016}, sample:  show that the company of the Constitution of the South of t, wall_s: 0.6416, cpu_s: 0.682, cpu_util: 1.063, peak_extra_mib: 15.14}
+  wall_s                           0.8015
+  cpu_s                            0.8417
+  cpu_util                         1.05
+  peak_extra_mib                   26.28
+
+== size ==
+  dense                            {params: 630112, weight_ram_bytes: 2520448, deployed_bytes: 1.26e+06}
+  checkpoint_file_bytes            2552975
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "dense": {"params": 630112, "fp16_bytes": 1260224, "int8_bytes_approx": 630112, "loops_1": {"decode_state_bytes": 46080, "prefill_bytes_per_s": 10772.72957573459, "decode_ms_per_byte": 2.7248792499960928, "decode_cpu_ms_per_byte": 2.8897196015625, "active_weights_per_byte": 630016}, "sample": " show that the company of the Constitution of the South of t", "wall_s": 0.6416206569992937, "cpu_s": 0.681969934, "cpu_util": 1.0628864993053844, "peak_extra_mib": 15.140625}, "wall_s": 0.8014630500001658, "cpu_s": 0.8417241550000001, "cpu_util": 1.0502345117467686, "peak_extra_mib": 26.28125}, "size": {"dense": {"params": 630112, "weight_ram_bytes": 2520448, "deployed_bytes": 1260224.0}, "checkpoint_file_bytes": 2552975}}

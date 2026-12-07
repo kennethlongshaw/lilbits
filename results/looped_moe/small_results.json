@@ -1,0 +1,163 @@
+{
+ "dense": {
+  "params": 630112,
+  "bpb_seeds": [
+   2.085518357139371,
+   2.0843606344272567
+  ],
+  "deployed_loops": 1,
+  "train_s_per_step": 1.049679454994367,
+  "train_peak_mib": 822.89453125,
+  "infer": {
+   "decode_state_bytes": 46080,
+   "prefill_bytes_per_s": 10942.378354709526,
+   "decode_ms_per_byte": 2.794125281255333,
+   "decode_cpu_ms_per_byte": 2.9842116562499994,
+   "active_weights_per_byte": 630016
+  },
+  "infer_peak_mib": 15.140625
+ },
+ "dense-2": {
+  "params": 509024,
+  "bpb_seeds": [
+   2.1383515672203295
+  ],
+  "deployed_loops": 1,
+  "train_s_per_step": 0.7999469314410204,
+  "train_peak_mib": 667.5390625,
+  "infer": {
+   "decode_state_bytes": 36864,
+   "prefill_bytes_per_s": 17649.502663118456,
+   "decode_ms_per_byte": 1.8367674374957232,
+   "decode_cpu_ms_per_byte": 1.9958116484375017,
+   "active_weights_per_byte": 508928
+  },
+  "infer_peak_mib": 15.36328125
+ },
+ "moe": {
+  "params": 583520,
+  "bpb_seeds": [
+   2.130114608642075,
+   2.1131087598953626
+  ],
+  "deployed_loops": 1,
+  "train_s_per_step": 0.9260253734874088,
+  "train_peak_mib": 707.24609375,
+  "infer": {
+   "decode_state_bytes": 36864,
+   "prefill_bytes_per_s": 12054.668297574079,
+   "decode_ms_per_byte": 3.742311585938296,
+   "decode_cpu_ms_per_byte": 3.9821052187500006,
+   "active_weights_per_byte": 509504
+  },
+  "infer_peak_mib": 17.9375
+ },
+ "lm-E4-k2-h128-L4-fixed-naive": {
+  "params": 462432,
+  "bpb_seeds": [
+   2.1318914581483797
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.6768431850748842,
+  "train_peak_mib": 1042.95703125,
+  "infer": {
+   "decode_state_bytes": 55296,
+   "prefill_bytes_per_s": 6615.298443646787,
+   "decode_ms_per_byte": 6.98549717968433,
+   "decode_cpu_ms_per_byte": 7.443551859375002,
+   "active_weights_per_byte": 752640
+  },
+  "infer_peak_mib": 17.64453125
+ },
+ "lm-E4-k2-h128-L4-rand-adapter": {
+  "params": 481536,
+  "bpb_seeds": [
+   2.135864977560661
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.0949501212634194,
+  "train_peak_mib": 737.11328125,
+  "infer": {
+   "decode_state_bytes": 55296,
+   "prefill_bytes_per_s": 7023.528876749463,
+   "decode_ms_per_byte": 8.210693156243565,
+   "decode_cpu_ms_per_byte": 8.419651109375001,
+   "active_weights_per_byte": 826368
+  },
+  "infer_peak_mib": 16.58203125
+ },
+ "lm-E8-k4-h64-L4-fixed-naive": {
+  "params": 462816,
+  "bpb_seeds": [
+   2.1607259834007126
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.6538215659201458,
+  "train_peak_mib": 1102.06640625,
+  "infer": {},
+  "infer_peak_mib": null
+ },
+ "lm-E4-k2-h64-L4-fixed-naive": {
+  "params": 388704,
+  "bpb_seeds": [
+   2.1805484242673523
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.6634312827329358,
+  "train_peak_mib": 1016.046875,
+  "infer": {},
+  "infer_peak_mib": null
+ },
+ "lm-E4-k2-h64-L4-U1-fixed-naive": {
+  "params": 530208,
+  "bpb_seeds": [
+   2.0917221260702097,
+   2.0955644334687986
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.4035151498840293,
+  "train_peak_mib": 1013.71875,
+  "infer": {
+   "decode_state_bytes": 55296,
+   "prefill_bytes_per_s": 9937.795224753576,
+   "decode_ms_per_byte": 6.24766570311408,
+   "decode_cpu_ms_per_byte": 6.713733898437504,
+   "active_weights_per_byte": 605184
+  },
+  "infer_peak_mib": 17.7734375
+ },
+ "lm-E2-k1-h128-L4-U1-fixed-naive": {
+  "params": 530016,
+  "bpb_seeds": [
+   2.117241621233668
+  ],
+  "deployed_loops": 4,
+  "train_s_per_step": 1.2728350482779982,
+  "train_peak_mib": 964.84765625,
+  "infer": {
+   "decode_state_bytes": 55296,
+   "prefill_bytes_per_s": 7893.944729353155,
+   "decode_ms_per_byte": 6.024960953126879,
+   "decode_cpu_ms_per_byte": 6.392260664062496,
+   "active_weights_per_byte": 604416
+  },
+  "infer_peak_mib": 17.875
+ },
+ "lm-E4-k2-h64-L3-U1-fixed-naive": {
+  "params": 482944,
+  "bpb_seeds": [
+   2.1349500406069866
+  ],
+  "deployed_loops": 3,
+  "train_s_per_step": 1.2396671209946983,
+  "train_peak_mib": 847.65234375,
+  "infer": {
+   "decode_state_bytes": 46080,
+   "prefill_bytes_per_s": 10423.423909075027,
+   "decode_ms_per_byte": 4.995546929691841,
+   "decode_cpu_ms_per_byte": 5.256591109375,
+   "active_weights_per_byte": 520576
+  },
+  "infer_peak_mib": 17.73828125
+ }
+}

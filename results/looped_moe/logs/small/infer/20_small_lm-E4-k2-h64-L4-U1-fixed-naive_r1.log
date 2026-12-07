@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  lm-E4-k2-h64-L4-U1-fixed-naive   {params: 530208, fp16_bytes: 1060416, int8_bytes_approx: 530208, loops_1: {decode_state_bytes: 27648, prefill_bytes_per_s: 1.45e+04, decode_ms_per_byte: 2.827, decode_cpu_ms_per_byte: 3.018, active_weights_per_byte: 351360}, loops_2: {decode_state_bytes: 36864, prefill_bytes_per_s: 1.11e+04, decode_ms_per_byte: 3.203, decode_cpu_ms_per_byte: 3.402, active_weights_per_byte: 435968}, loops_3: {decode_state_bytes: 46080, prefill_bytes_per_s: 1.171e+04, decode_ms_per_byte: 4.458, decode_cpu_ms_per_byte: 4.734, active_weights_per_byte: 520576}, loops_4: {decode_state_bytes: 55296, prefill_bytes_per_s: 9643, decode_ms_per_byte: 6.336, decode_cpu_ms_per_byte: 6.787, active_weights_per_byte: 605184}, sample:  (1999). The state of the state of the state of the state of, wall_s: 2.841, cpu_s: 3.04, cpu_util: 1.07, peak_extra_mib: 17.77}
+  wall_s                           2.995
+  cpu_s                            3.195
+  cpu_util                         1.067
+  peak_extra_mib                   28.84
+
+== size ==
+  lm-E4-k2-h64-L4-U1-fixed-naive   {params: 530208, weight_ram_bytes: 2120896, deployed_bytes: 1.06e+06}
+  checkpoint_file_bytes            2155709
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "lm-E4-k2-h64-L4-U1-fixed-naive": {"params": 530208, "fp16_bytes": 1060416, "int8_bytes_approx": 530208, "loops_1": {"decode_state_bytes": 27648, "prefill_bytes_per_s": 14497.787714396214, "decode_ms_per_byte": 2.8273016796873662, "decode_cpu_ms_per_byte": 3.0176273515624996, "active_weights_per_byte": 351360}, "loops_2": {"decode_state_bytes": 36864, "prefill_bytes_per_s": 11097.599879866597, "decode_ms_per_byte": 3.202795171873163, "decode_cpu_ms_per_byte": 3.401624625000002, "active_weights_per_byte": 435968}, "loops_3": {"decode_state_bytes": 46080, "prefill_bytes_per_s": 11712.374283276218, "decode_ms_per_byte": 4.458275749996687, "decode_cpu_ms_per_byte": 4.734183273437501, "active_weights_per_byte": 520576}, "loops_4": {"decode_state_bytes": 55296, "prefill_bytes_per_s": 9642.688664957284, "decode_ms_per_byte": 6.335741460944178, "decode_cpu_ms_per_byte": 6.786921726562499, "active_weights_per_byte": 605184}, "sample": " (1999). The state of the state of the state of the state of", "wall_s": 2.840931273000024, "cpu_s": 3.040424927, "cpu_util": 1.0702212179139803, "peak_extra_mib": 17.7734375}, "wall_s": 2.9952979659992707, "cpu_s": 3.194703447, "cpu_util": 1.0665728362467624, "peak_extra_mib": 28.83984375}, "size": {"lm-E4-k2-h64-L4-U1-fixed-naive": {"params": 530208, "weight_ram_bytes": 2120896, "deployed_bytes": 1060416.0}, "checkpoint_file_bytes": 2155709}}

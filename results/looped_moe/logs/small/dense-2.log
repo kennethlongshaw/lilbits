@@ -1,0 +1,39 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+dense-2 301 ce 1.942 {'step': 301, 'resid_rms': [1.902]}
+dense-2 602 ce 1.772 {'step': 602, 'resid_rms': [2.847]}
+dense-2 903 ce 1.685 {'step': 903, 'resid_rms': [3.373]}
+dense-2 1204 ce 1.623 {'step': 1204, 'resid_rms': [3.741]}
+dense-2 1505 ce 1.590 {'step': 1505, 'resid_rms': [3.925]}
+dense-2 1806 ce 1.562 {'step': 1806, 'resid_rms': [3.933]}
+dense-2 2107 ce 1.527 {'step': 2107, 'resid_rms': [3.918]}
+dense-2 2408 ce 1.491 {'step': 2408, 'resid_rms': [3.815]}
+dense-2 2709 ce 1.471 {'step': 2709, 'resid_rms': [3.732]}
+dense-2 3010 ce 1.480 {'step': 3010, 'resid_rms': [3.693]}
+dense-2 3018 ce 1.474 {'step': 3018, 'resid_rms': [3.692]}
+
+== train ==
+  dense-2                          {steps: 3018, stage_ends: None, ce_curve: [2.6193404435319363, 1.8194019624165125, 1.70754389113366, 1.6464748057812155, 1.609173481250522, 1.5672265802110945, 1.5281489473640721, 1.5054906836379802, 1.4850575492231552, 1.4753213637691003], monitor: [{'step': 301, 'resid_rms': [1.902]}, {'step': 602, 'resid_rms': [2.847]}, {'step': 903, 'resid_rms': [3.373]}, {'step': 1204, 'resid_rms': [3.741]}, {'step': 1505, 'resid_rms': [3.925]}, {'step': 1806, 'resid_rms': [3.933]}, {'step': 2107, 'resid_rms': [3.918]}, {'step': 2408, 'resid_rms': [3.815]}, {'step': 2709, 'resid_rms': [3.732]}, {'step': 3010, 'resid_rms': [3.693]}, {'step': 3018, 'resid_rms': [3.692]}], wall_s: 2414, cpu_s: 2683, cpu_util: 1.111, peak_extra_mib: 667.5, params: 509024, train_bytes: 12361728, bytes_per_param: 24.29}
+  wall_s                           2420
+  cpu_s                            2689
+  cpu_util                         1.111
+  peak_extra_mib                   1153
+
+== test ==
+  dense-2                          {bpb: 2.138, params: 509024, monitor: {resid_rms: [3.643]}}
+  wall_s                           3.613
+  cpu_s                            3.823
+  cpu_util                         1.058
+  peak_extra_mib                   57.11
+
+== infer ==
+  threads                          1
+  dense-2                          {params: 509024, fp16_bytes: 1018048, int8_bytes_approx: 509024, loops_1: {decode_state_bytes: 36864, prefill_bytes_per_s: 1.558e+04, decode_ms_per_byte: 1.796, decode_cpu_ms_per_byte: 1.944, active_weights_per_byte: 508928}, sample:  States (1999). The state of the Constitution of the Constan, wall_s: 0.3993, cpu_s: 0.4336, cpu_util: 1.086, peak_extra_mib: 5.207}
+  wall_s                           0.56
+  cpu_s                            0.5944
+  cpu_util                         1.062
+  peak_extra_mib                   9.543
+
+== size ==
+  dense-2                          {params: 509024, weight_ram_bytes: 2036096, deployed_bytes: 1.018e+06}
+  checkpoint_file_bytes            2062533
+METRICS {"example": "20_looped_moe_hyper", "mode": "all", "train": {"dense-2": {"steps": 3018, "stage_ends": null, "ce_curve": [2.6193404435319363, 1.8194019624165125, 1.70754389113366, 1.6464748057812155, 1.609173481250522, 1.5672265802110945, 1.5281489473640721, 1.5054906836379802, 1.4850575492231552, 1.4753213637691003], "monitor": [{"step": 301, "resid_rms": [1.902]}, {"step": 602, "resid_rms": [2.847]}, {"step": 903, "resid_rms": [3.373]}, {"step": 1204, "resid_rms": [3.741]}, {"step": 1505, "resid_rms": [3.925]}, {"step": 1806, "resid_rms": [3.933]}, {"step": 2107, "resid_rms": [3.918]}, {"step": 2408, "resid_rms": [3.815]}, {"step": 2709, "resid_rms": [3.732]}, {"step": 3010, "resid_rms": [3.693]}, {"step": 3018, "resid_rms": [3.692]}], "wall_s": 2414.2398390889994, "cpu_s": 2683.1882409259997, "cpu_util": 1.1114008631132881, "peak_extra_mib": 667.5390625, "params": 509024, "train_bytes": 12361728, "bytes_per_param": 24.285157477839945}, "wall_s": 2419.8860582769994, "cpu_s": 2688.739093284, "cpu_util": 1.11110152649023, "peak_extra_mib": 1153.4453125}, "test": {"dense-2": {"bpb": 2.1383515672203295, "params": 509024, "monitor": {"resid_rms": [3.643]}}, "wall_s": 3.6132849379991967, "cpu_s": 3.8232251919998816, "cpu_util": 1.0581023245061145, "peak_extra_mib": 57.11328125}, "infer": {"threads": 1, "dense-2": {"params": 509024, "fp16_bytes": 1018048, "int8_bytes_approx": 509024, "loops_1": {"decode_state_bytes": 36864, "prefill_bytes_per_s": 15577.1784236059, "decode_ms_per_byte": 1.7955872109354232, "decode_cpu_ms_per_byte": 1.9439029921848316, "active_weights_per_byte": 508928}, "sample": " States (1999). The state of the Constitution of the Constan", "wall_s": 0.3993183999991743, "cpu_s": 0.4336395449995507, "cpu_util": 1.0859493201426416, "peak_extra_mib": 5.20703125}, "wall_s": 0.5599739539993607, "cpu_s": 0.5944133930001954, "cpu_util": 1.061501858711225, "peak_extra_mib": 9.54296875}, "size": {"dense-2": {"params": 509024, "weight_ram_bytes": 2036096, "deployed_bytes": 1018048.0}, "checkpoint_file_bytes": 2062533}}

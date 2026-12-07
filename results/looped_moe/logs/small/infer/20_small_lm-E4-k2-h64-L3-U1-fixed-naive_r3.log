@@ -1,0 +1,14 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+
+== infer ==
+  threads                          1
+  lm-E4-k2-h64-L3-U1-fixed-naive   {params: 482944, fp16_bytes: 965888, int8_bytes_approx: 482944, loops_1: {decode_state_bytes: 27648, prefill_bytes_per_s: 1.211e+04, decode_ms_per_byte: 2.914, decode_cpu_ms_per_byte: 3.031, active_weights_per_byte: 351360}, loops_2: {decode_state_bytes: 36864, prefill_bytes_per_s: 1.137e+04, decode_ms_per_byte: 3.712, decode_cpu_ms_per_byte: 3.99, active_weights_per_byte: 435968}, loops_3: {decode_state_bytes: 46080, prefill_bytes_per_s: 1.523e+04, decode_ms_per_byte: 5.342, decode_cpu_ms_per_byte: 5.707, active_weights_per_byte: 520576}, loops_4: {decode_state_bytes: 55296, prefill_bytes_per_s: 7471, decode_ms_per_byte: 6.982, decode_cpu_ms_per_byte: 7.561, active_weights_per_byte: 605184}, sample:  Constitution of the Constitution of the Constitution of the, wall_s: 3.044, cpu_s: 3.266, cpu_util: 1.073, peak_extra_mib: 17.74}
+  wall_s                           3.207
+  cpu_s                            3.43
+  cpu_util                         1.069
+  peak_extra_mib                   28.82
+
+== size ==
+  lm-E4-k2-h64-L3-U1-fixed-naive   {params: 482944, weight_ram_bytes: 1931824, deployed_bytes: 9.659e+05}
+  checkpoint_file_bytes            1962020
+METRICS {"example": "20_looped_moe_hyper", "mode": "infer", "infer": {"threads": 1, "lm-E4-k2-h64-L3-U1-fixed-naive": {"params": 482944, "fp16_bytes": 965888, "int8_bytes_approx": 482944, "loops_1": {"decode_state_bytes": 27648, "prefill_bytes_per_s": 12113.069351207141, "decode_ms_per_byte": 2.913659687507675, "decode_cpu_ms_per_byte": 3.0313440546874992, "active_weights_per_byte": 351360}, "loops_2": {"decode_state_bytes": 36864, "prefill_bytes_per_s": 11372.722476505633, "decode_ms_per_byte": 3.712100828124676, "decode_cpu_ms_per_byte": 3.9904133671874975, "active_weights_per_byte": 435968}, "loops_3": {"decode_state_bytes": 46080, "prefill_bytes_per_s": 15231.348113672788, "decode_ms_per_byte": 5.341969031249505, "decode_cpu_ms_per_byte": 5.7071930546874965, "active_weights_per_byte": 520576}, "loops_4": {"decode_state_bytes": 55296, "prefill_bytes_per_s": 7470.89444583362, "decode_ms_per_byte": 6.98180795312453, "decode_cpu_ms_per_byte": 7.560510945312501, "active_weights_per_byte": 605184}, "sample": " Constitution of the Constitution of the Constitution of the", "wall_s": 3.043882195999686, "cpu_s": 3.265997636, "cpu_util": 1.0729711025913622, "peak_extra_mib": 17.73828125}, "wall_s": 3.2072893639997346, "cpu_s": 3.4300382619999996, "cpu_util": 1.0694508267637193, "peak_extra_mib": 28.8203125}, "size": {"lm-E4-k2-h64-L3-U1-fixed-naive": {"params": 482944, "weight_ram_bytes": 1931824, "deployed_bytes": 965888.0}, "checkpoint_file_bytes": 1962020}}
