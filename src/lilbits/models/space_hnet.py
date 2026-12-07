@@ -313,34 +313,22 @@ class SpaceHNet(nn.Module):
             m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)  # (B,)
             P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)  # (B,)
             Pc, Kc = P[:, None], Kv[:, None]
-            j = torch.arange(n + K, device=x.device)[None]
-            src = torch.where(j <= Pc, j, torch.where(j > Pc + Kc, j - Kc, 0)).clamp_max(n - 1)
-            seq = u.gather(1, src[..., None].expand(B, n + K, u.shape[-1]))
-            seq = torch.where(((j > Pc + Kc) & (j - Kc >= n))[..., None], 0, seq)  # the tail of shorter rows
-            slot = (j > Pc) & (j <= Pc + Kc)
-            seq = torch.where(slot[..., None], self.think_emb.to(seq.dtype), seq)
-            for k in range(K):  # thought k's input = W_think(RMSNorm(main output at P + k)) + e_think
-                if torch.is_grad_enabled():  # K + 1 main passes: keep one pass of activations, recompute the rest
-                    z = torch.utils.checkpoint.checkpoint(lambda s_: _run(self.main, s_, None)[0], seq,
-                                                          use_reentrant=False)  # fmt: skip
-                else:
-                    z, _ = _run(self.main, seq, None)
-                prev = z.gather(1, (P + k)[:, None, None].expand(B, 1, z.shape[-1]))
-                t = self.think_proj(self.n_think(prev)) + self.think_emb
-                new = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
-                seq = torch.where((k < Kv)[:, None, None], new, seq)
-            u, n = seq, n + K
+            if self.cfg.main_mixer == "gdn":  # stateful: prompt once, one step per thought, then the answer patches
+                z, thoughts = self._think_stateful(u, P, Kv, K, n)
+            else:  # reference path: rerun the main stack over the whole sequence once per thought
+                z, thoughts = self._think_rerun(u, P, Kv, K, n)
+            n = n + K
             pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == Pc), Pc + Kc,
                               torch.where(pid > Pc, pid + Kc, pid))  # fmt: skip
             think_at = (P, Kv)
-        z, _ = _run(self.main, u, None)
-        for _ in range(self.cfg.main_loops - 1):
-            z, _ = _run(self.main, z + u, None)
+        if think_at is None:
+            z, _ = _run(self.main, u, None)
+            for _ in range(self.cfg.main_loops - 1):
+                z, _ = _run(self.main, z + u, None)
         st = {"bytes_per_patch": b.numel() / b.sum().item()}
         if think_at is not None:  # the thoughts' main outputs (B, K, d_main), valid (B, K), and their halt logits
             P, Kv = think_at
-            idx = (P[:, None] + 1 + torch.arange(K, device=x.device)[None]).clamp_max(n - 1)
-            st["thoughts"] = z.gather(1, idx[..., None].expand(B, K, z.shape[-1]))
+            st["thoughts"] = thoughts
             st["thought_valid"] = torch.arange(K, device=x.device)[None] < Kv[:, None]
             st["halt_logits"] = self.halt(self.n_think(st["thoughts"]))[..., 0]
         if self.level2 is not None:  # patches -> learned chunks -> patches
@@ -362,6 +350,68 @@ class SpaceHNet(nn.Module):
         if self.mtp_heads is not None and self.training:
             st["hidden"] = y
         return logits, st
+
+    def _think_stateful(self, u, P, Kv, K, n):
+        """Main stack with thoughts, carrying the GDN state (and conv history) instead of rerunning: the prompt
+        patches 0..P (left-padded with zero patches to a common end: zeros pass through the stack unchanged), then
+        one step per thought (rows past their own count keep their state), then the answer patches P+1.. from that
+        state. Returns the main outputs in the inserted layout (B, n + K, d) and the thoughts (B, K, d)."""
+        B, dev = u.shape[0], u.device
+        A = int(P.max())
+        pad = A - P
+        i = torch.arange(A + 1, device=dev)[None]
+        pre = u.gather(1, (i - pad[:, None]).clamp_min(0)[..., None].expand(B, A + 1, u.shape[-1]))
+        pre = torch.where((i >= pad[:, None])[..., None], pre, 0)
+        zp, states = _run(self.main, pre, [(None, None, None, None)] * len(self.main))
+        prev, outs = zp[:, A], []
+        for k in range(K):
+            t = (self.think_proj(self.n_think(prev)) + self.think_emb)[:, None].to(pre.dtype)
+            zt, new = _run(self.main, t, states)
+            act = k < Kv
+            states = [tuple(torch.where(act.view(B, *[1] * (a.dim() - 1)), a, o) for a, o in zip(ns, os_, strict=True))
+                      for ns, os_ in zip(new, states, strict=True)]  # fmt: skip
+            prev = torch.where(act[:, None], zt[:, 0], prev)
+            outs.append(zt[:, 0])
+        R = n - 1 - P
+        Rm = int(R.max())
+        if Rm > 0:
+            i = torch.arange(Rm, device=dev)[None]
+            ans = u.gather(1, (P[:, None] + 1 + i).clamp_max(n - 1)[..., None].expand(B, Rm, u.shape[-1]))
+            za, _ = _run(self.main, torch.where((i < R[:, None])[..., None], ans, 0), states)
+        else:
+            za = zp[:, :1]
+        th = torch.stack(outs, 1)
+        j = torch.arange(n + K, device=dev)[None]
+        Pc, Kc = P[:, None], Kv[:, None]
+        d = zp.shape[-1]
+        from_pre = zp.gather(1, (j + pad[:, None]).clamp_max(A)[..., None].expand(B, n + K, d))
+        from_th = th.gather(1, (j - Pc - 1).clamp(0, K - 1)[..., None].expand(B, n + K, d))
+        from_ans = za.gather(1, (j - Pc - Kc - 1).clamp(0, za.shape[1] - 1)[..., None].expand(B, n + K, d))
+        z = torch.where((j <= Pc)[..., None], from_pre, torch.where((j <= Pc + Kc)[..., None], from_th, from_ans))
+        return z, th
+
+    def _think_rerun(self, u, P, Kv, K, n):
+        B = u.shape[0]
+        Pc, Kc = P[:, None], Kv[:, None]
+        j = torch.arange(n + K, device=u.device)[None]
+        src = torch.where(j <= Pc, j, torch.where(j > Pc + Kc, j - Kc, 0)).clamp_max(n - 1)
+        seq = u.gather(1, src[..., None].expand(B, n + K, u.shape[-1]))
+        seq = torch.where(((j > Pc + Kc) & (j - Kc >= n))[..., None], 0, seq)  # the tail of shorter rows
+        slot = (j > Pc) & (j <= Pc + Kc)
+        seq = torch.where(slot[..., None], self.think_emb.to(seq.dtype), seq)
+        for k in range(K):  # thought k's input = W_think(RMSNorm(main output at P + k)) + e_think
+            if torch.is_grad_enabled():  # K + 1 main passes: keep one pass of activations, recompute the rest
+                z = torch.utils.checkpoint.checkpoint(lambda s_: _run(self.main, s_, None)[0], seq,
+                                                      use_reentrant=False)  # fmt: skip
+            else:
+                z, _ = _run(self.main, seq, None)
+            prev = z.gather(1, (P + k)[:, None, None].expand(B, 1, z.shape[-1]))
+            t = self.think_proj(self.n_think(prev)) + self.think_emb
+            new = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
+            seq = torch.where((k < Kv)[:, None, None], new, seq)
+        z, _ = _run(self.main, seq, None)
+        idx = (P[:, None] + 1 + torch.arange(K, device=u.device)[None]).clamp_max(n + K - 1)
+        return z, z.gather(1, idx[..., None].expand(B, K, z.shape[-1]))
 
     def render_logits(self, thoughts: torch.Tensor, words: torch.Tensor) -> torch.Tensor:
         """Decode thoughts (N, d_main) as bytes through the byte encoder / decoder from a fresh state: the stream is

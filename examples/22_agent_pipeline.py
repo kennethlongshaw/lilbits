@@ -721,10 +721,10 @@ def cmd_sft(a) -> dict:
     return rec
 
 
-EFFORTS = {"off": 0, "low": 4, "medium": 8, "high": 16}
+EFFORTS = {"off": 0, "low": 32, "medium": 64, "high": 128}  # thought caps; a thought is ~ a word
 
 
-THINK_CAP = 16
+THINK_CAP = 64
 
 
 def thought_words(p) -> list[bytes]:

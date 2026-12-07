@@ -40,11 +40,18 @@ class ShortConv(nn.Module):
         self.kernel = kernel
         self.conv = nn.Conv1d(channels, channels, kernel, groups=channels, bias=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, hist: torch.Tensor | None = None, return_hist: bool = False):
+        """hist (B, kernel - 1, C): the previous inputs (zeros = a fresh start); with return_hist also returns the
+        last kernel - 1 inputs for the next call."""
         if self.kernel == 1:  # a per-channel scale: skip conv1d's per-call overhead (dominant at decode, T = 1)
-            return F.silu(x * self.conv.weight[:, 0, 0])
-        y = self.conv(F.pad(x.transpose(1, 2), (self.kernel - 1, 0)))
-        return F.silu(y).transpose(1, 2)
+            y = F.silu(x * self.conv.weight[:, 0, 0])
+            return (y, x[:, :0]) if return_hist else y
+        if hist is None:
+            xp = F.pad(x.transpose(1, 2), (self.kernel - 1, 0))
+        else:
+            xp = torch.cat([hist.to(x.dtype), x], 1).transpose(1, 2)
+        y = F.silu(self.conv(xp)).transpose(1, 2)
+        return (y, xp[..., -(self.kernel - 1) :].transpose(1, 2)) if return_hist else y
 
 
 def gated_delta_rule(q, k, v, g, beta, initial_state=None, all_states: bool = False):
@@ -169,9 +176,17 @@ class GatedDeltaNet(nn.Module):
         def heads(t: torch.Tensor) -> torch.Tensor:
             return t.view(B, T, H, D)
 
-        q = F.normalize(heads(self.conv_q(self.q(x))), dim=-1) * D**-0.5
-        k = F.normalize(heads(self.conv_k(self.k(x))), dim=-1)
-        v = heads(self.conv_v(self.v(x)))
+        conv = isinstance(initial_state, tuple)  # (S, conv history) in, (S, conv history) out: exact across calls
+        if conv:
+            initial_state, hq, hk, hv = initial_state
+            qc, hq = self.conv_q(self.q(x), hq, True)
+            kc, hk = self.conv_k(self.k(x), hk, True)
+            vc, hv = self.conv_v(self.v(x), hv, True)
+        else:
+            qc, kc, vc = self.conv_q(self.q(x)), self.conv_k(self.k(x)), self.conv_v(self.v(x))
+        q = F.normalize(heads(qc), dim=-1) * D**-0.5
+        k = F.normalize(heads(kc), dim=-1)
+        v = heads(vc)
         beta = torch.sigmoid(self.b(x))
         g = -self.A_log.exp() * F.softplus(self.a(x) + self.dt_bias)
         if all_states:
@@ -188,6 +203,8 @@ class GatedDeltaNet(nn.Module):
                 o, S = rule(q, k, v, g, beta, initial_state)
         o = self.o_norm(o) * F.silu(heads(self.gate(x)))
         out = self.o(o.reshape(B, T, C))
+        if conv:
+            S = (S, hq, hk, hv)
         return (out, S) if return_state else out
 
 
