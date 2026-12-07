@@ -31,3 +31,7 @@ Stacked, the three do not add up on WikiText (1.342 vs pool alone 1.338, within 
 | same with encoder 3 / decoder 1 (`stack3_e3d1`) | 1.341 | 0.677 |
 
 Encoder 3 / decoder 1 ties encoder 2 / decoder 2 inside the stack.
+| pool + enc 2 / dec 2, align start (`pool_e2d2`) | **1.331** | 0.694 |
+
+Best WikiText overall (-0.053 vs the baseline at equal params and cost): the encoder change adds to pool when end
+alignment (which overlaps with pool) is left out. End alignment still helps Hermes (0.678 with it).
