@@ -266,13 +266,14 @@ def test_think_halt_engine_matches_torch_rule():
     m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2, n_dec=2,
                                   max_patch=8, think=True)).eval()  # fmt: skip
     x = torch.tensor([list(b"\x01Which course comes first? (1, 0) (2, 1)\x05\x02")])
-    for bias in (-50.0, 50.0, 0.0):
+    for bias in (-50.0, 50.0, 0.0, 0.3, -0.3):
         with torch.no_grad():
             m.halt.bias.fill_(bias)
             m.think_k = 12
-            hl = m(x)[1]["halt_logits"][0]
+            st = m(x)[1]
+            hl = torch.cat([st["halt0_logits"], st["halt_logits"][0]])  # before any thought, then after each
         stop = (hl > 0).nonzero()
-        want = int(stop[0]) + 1 if len(stop) else 12
+        want = int(stop[0]) if len(stop) else 12
         lm = fused_hnet.FusedHNet(fused_hnet.export(m, "f32"))
         lm.set_think(12)
         lm.prefill(x[0].numpy())

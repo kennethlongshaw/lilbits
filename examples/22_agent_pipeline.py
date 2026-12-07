@@ -202,6 +202,9 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
             return loss_fn(x)
     g = torch.Generator(device=dev).manual_seed(hp["seed"])
+    import random as _random
+
+    rl_think = _random.Random(hp["seed"] + 7)
     gl = torch.Generator().manual_seed(hp["seed"] + 1)
     log, losses = [], []
     torch.cuda.reset_peak_memory_stats()
@@ -240,6 +243,9 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
             opt.zero_grad(set_to_none=True)
             loss = 0.0
             for xm in x.chunk(k):
+                if hp.get("think_pretrain"):  # K thoughts mid-window (after patch n / 2), K drawn per micro-batch
+                    model.think_k = rl_think.choice(hp["think_pretrain"])
+                    model.think_frac = 0.5
                 lm = step_fn(xm) / k
                 lm.backward()
                 loss = loss + lm.detach()
@@ -269,6 +275,8 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                 print(json.dumps(row), flush=True)
                 losses = []
         torch.cuda.synchronize()
+    if hp.get("think_pretrain"):
+        model.think_k, model.think_frac = 0, None
     rec = ex20.stage_record(mt, pw, steps * hp["bytes_per_step"], 0.0)
     rec["peak_vram_mib"] = torch.cuda.max_memory_allocated() / 2**20
     rec.update(opt_cost(opt))
@@ -303,6 +311,9 @@ def cmd_pretrain(a) -> dict:
         S1["tools_frac"] = a.tools_frac
     if getattr(a, "optim", "adamw") != "adamw":
         S1["optim"] = a.optim
+    if getattr(a, "think_pretrain", None):  # latent thoughts in pretraining: the model has them from the start
+        S1["think_pretrain"] = tuple(a.think_pretrain)
+        cfg["think"] = True
     if getattr(a, "warmup", 0):
         S1["warmup"] = a.warmup
     if getattr(a, "muon_wd", None) is not None:
@@ -761,9 +772,11 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     ans = (ce[:n] * mf).sum() / mf.sum()
     if n_text:
         ans = ans + ce[n:].mean()
-    if "thoughts" not in st:  # no row thinks in this batch
+    h0, hm = st["halt0_logits"].float(), st["has_marker"].float()
+    halt0 = (F.binary_cross_entropy_with_logits(h0, (Kv == 0).float(), reduction="none") * hm).sum() / hm.sum().clamp_min(1)
+    if "thoughts" not in st:  # no row thinks in this batch: only "do not think" for every prompt
         model.think_k = 0
-        return ans
+        return ans + w_halt * halt0
     valid = st["thought_valid"]
     th = st["thoughts"][valid]  # (N, d_main), row-major: row b's thoughts 0..Kv[b]-1
     words = [w + b" " for e in extras for w in e]
@@ -780,7 +793,7 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     halt = F.binary_cross_entropy_with_logits(hl, (k == Kv[:, None] - 1).float(), reduction="none")
     halt = (halt * valid).sum() / valid.sum()
     model.think_k = 0
-    return ans + w_dec * dec + w_halt * halt
+    return ans + w_dec * dec + w_halt * (halt + halt0)
 
 
 def answer_episode(p) -> tuple[bytes, list[bool]]:
@@ -814,9 +827,10 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
                     x0[r, : len(b)] = torch.tensor(list(b), device=dev)
                 model.think_k = K
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    hl = model(x0)[1]["halt_logits"].float()
+                    st0 = model(x0)[1]
+                hl = torch.cat([st0["halt0_logits"][:, None], st0["halt_logits"]], 1).float()  # 0 .. K thoughts
                 stop = hl > 0
-                kv = torch.where(stop.any(1), stop.float().argmax(1) + 1, torch.full_like(stop[:, 0], K, dtype=torch.long))
+                kv = torch.where(stop.any(1), stop.float().argmax(1), torch.full_like(stop[:, 0], K, dtype=torch.long))
                 model.think_k = kv
                 used.extend(kv.tolist())
             for _ in range(max_new):
@@ -1329,6 +1343,7 @@ def main() -> None:
     p.add_argument("--ratio-weight", type=float, default=0, help="with --patching learned (default 0.03)")
     p.add_argument("--set", nargs="*", help="model config overrides, e.g. n_enc=2 align=end max_patch=12")
     p.add_argument("--warmup", type=float, default=0, help="warmup fraction of steps (default 0.05)")
+    p.add_argument("--think-pretrain", type=int, nargs="+", help="thought counts sampled per micro-batch, e.g. 0 4 8")
     p.add_argument("--muon-wd", type=float, default=None, help="weight decay on the Muon matrices (default --wd)")
     p.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw",
                    help="muon_ds: DeepSeek-V4 Muon on the 2D block matrices, AdamW on the rest")

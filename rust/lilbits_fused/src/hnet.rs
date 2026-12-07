@@ -326,7 +326,15 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             // K main steps on the main stack's own output; the last thought's down row goes to no[..po]
             let (tm, emb, k) = m.think.as_ref().unwrap();
             let mut used = 0usize;
-            for _ in 0..*k {
+            // the halt head first looks at the marker patch's own output: > 0 = answer without thinking
+            let think_at_all = match m.halt {
+                Some((hw, hb)) => {
+                    rms(&tacc[..pm], &mut nm[..pm], dm, eps);
+                    hw.iter().zip(&nm[..dm]).map(|(a, b)| a * b).sum::<f32>() + hb <= 0.0
+                }
+                None => true,
+            };
+            for _ in 0..if think_at_all { *k } else { 0 } {
                 rms(&tacc[..pm], &mut nm[..pm], dm, eps);
                 let inp = MatIn {
                     x: nm,

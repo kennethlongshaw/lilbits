@@ -249,6 +249,8 @@ class SpaceHNet(nn.Module):
     def _extras(self) -> None:
         cfg, do = self.cfg, self.cfg.d_outer
         self.think_k = 0
+        self.think_pos = None  # (B,) byte positions to think after instead of the first think_marker (T = none)
+        self.think_frac = None  # pretraining: every row thinks after patch int(n * think_frac) (compile-friendly)
         if cfg.think and (cfg.patching != "space" or cfg.inner_layers or cfg.main_loops > 1):
             raise ValueError("think needs patching='space', no inner level and main_loops=1")
         if cfg.think:
@@ -304,17 +306,28 @@ class SpaceHNet(nn.Module):
             hb = hb + self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
         u = self.up(self.n_up(hb))
         Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
-        Kv = Kv.to(x.device) if torch.is_tensor(Kv) else torch.full((B,), int(Kv), device=x.device)
-        K = int(Kv.max()) if B else 0
+        K = (int(Kv.max()) if B else 0) if torch.is_tensor(Kv) else int(Kv)  # an int needs no device sync
+        Kv = Kv.to(x.device) if torch.is_tensor(Kv) else torch.full((B,), K, device=x.device)
         think_at = None
         if K:  # insert Kv[b] thought steps after the marker's patch P (rows without a marker: after every patch)
             ar = torch.arange(T, device=x.device)
-            has = (x == self.cfg.think_marker).any(1)
-            m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)  # (B,)
-            P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)  # (B,)
+            P_int = None
+            if getattr(self, "think_frac", None) is not None:  # pretraining: every row thinks after patch n * frac
+                P_int = min(n - 1, int(n * self.think_frac))  # static shapes (n is bucketed), so it compiles
+                P = torch.full((B,), P_int, device=x.device)
+                m_pos = (pid >= P_int).float().argmax(1)  # the first byte of patch P reads the last thought
+                has = torch.ones(B, dtype=torch.bool, device=x.device)
+            elif getattr(self, "think_pos", None) is not None:  # explicit thought points: byte positions
+                m_pos = self.think_pos.to(x.device).clamp_max(T)
+                has = m_pos < T
+            else:
+                has = (x == self.cfg.think_marker).any(1)
+                m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)  # (B,)
+            if P_int is None:
+                P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)  # (B,)
             Pc, Kc = P[:, None], Kv[:, None]
             if self.cfg.main_mixer == "gdn":  # stateful: prompt once, one step per thought, then the answer patches
-                z, thoughts = self._think_stateful(u, P, Kv, K, n)
+                z, thoughts = self._think_stateful(u, P, Kv, K, n, P_int)
             else:  # reference path: rerun the main stack over the whole sequence once per thought
                 z, thoughts = self._think_rerun(u, P, Kv, K, n)
             n = n + K
@@ -331,6 +344,18 @@ class SpaceHNet(nn.Module):
             st["thoughts"] = thoughts
             st["thought_valid"] = torch.arange(K, device=x.device)[None] < Kv[:, None]
             st["halt_logits"] = self.halt(self.n_think(st["thoughts"]))[..., 0]
+        if self.cfg.think and self.think_frac is None:  # halt before any thought: on the marker patch's own output
+            if think_at is None:
+                ar = torch.arange(T, device=x.device)
+                has = (x == self.cfg.think_marker).any(1)
+                m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)
+                P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)
+            else:
+                has = (x == self.cfg.think_marker).any(1) if getattr(self, "think_pos", None) is None else \
+                    self.think_pos.to(x.device) < T
+            zP = z.gather(1, P[:, None, None].expand(B, 1, z.shape[-1]))[:, 0]
+            st["halt0_logits"] = self.halt(self.n_think(zP))[..., 0]  # (B,): > 0 = answer without thinking
+            st["has_marker"] = has
         if self.level2 is not None:  # patches -> learned chunks -> patches
             valid = torch.arange(n, device=x.device)[None] < b.sum(1, keepdim=True)
             z, st2 = self.level2(z, valid)
@@ -351,13 +376,13 @@ class SpaceHNet(nn.Module):
             st["hidden"] = y
         return logits, st
 
-    def _think_stateful(self, u, P, Kv, K, n):
+    def _think_stateful(self, u, P, Kv, K, n, P_int=None):
         """Main stack with thoughts, carrying the GDN state (and conv history) instead of rerunning: the prompt
         patches 0..P (left-padded with zero patches to a common end: zeros pass through the stack unchanged), then
         one step per thought (rows past their own count keep their state), then the answer patches P+1.. from that
         state. Returns the main outputs in the inserted layout (B, n + K, d) and the thoughts (B, K, d)."""
         B, dev = u.shape[0], u.device
-        A = int(P.max())
+        A = int(P.max()) if P_int is None else P_int
         pad = A - P
         i = torch.arange(A + 1, device=dev)[None]
         pre = u.gather(1, (i - pad[:, None]).clamp_min(0)[..., None].expand(B, A + 1, u.shape[-1]))
@@ -373,7 +398,7 @@ class SpaceHNet(nn.Module):
             prev = torch.where(act[:, None], zt[:, 0], prev)
             outs.append(zt[:, 0])
         R = n - 1 - P
-        Rm = int(R.max())
+        Rm = int(R.max()) if P_int is None else n - 1 - P_int
         if Rm > 0:
             i = torch.arange(Rm, device=dev)[None]
             ans = u.gather(1, (P[:, None] + 1 + i).clamp_max(n - 1)[..., None].expand(B, Rm, u.shape[-1]))
