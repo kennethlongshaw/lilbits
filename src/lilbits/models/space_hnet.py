@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import torch
+import torch.utils.checkpoint
 import torch.nn.functional as F
 from torch import nn
 
@@ -78,6 +79,13 @@ class SpaceHNetConfig:
     # tied embedding), loss weight mtp_weight; their gradient is added, the returned loss stays next-byte CE
     mtp: int = 0
     mtp_weight: float = 0.3
+    # think: latent reasoning in the main network. At the patch holding each row's first think_marker byte (the
+    # ASSISTANT byte of a chat), the main network takes `think_k` extra steps (set on the model, 0 = off) whose
+    # inputs are its own previous outputs, W_think(RMSNorm(z)) + e_think, before the next real patch. Bytes from the
+    # marker on read the last thought until the next real patch, so the answer is decoded after thinking. No byte is
+    # emitted for a thought; `decode_thought` can render one through the byte decoder. Torch only.
+    think: bool = False
+    think_marker: int = 2
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -240,6 +248,14 @@ class SpaceHNet(nn.Module):
 
     def _extras(self) -> None:
         cfg, do = self.cfg, self.cfg.d_outer
+        self.think_k = 0
+        if cfg.think and (cfg.patching != "space" or cfg.inner_layers or cfg.main_loops > 1):
+            raise ValueError("think needs patching='space', no inner level and main_loops=1")
+        if cfg.think:
+            dm = cfg.d_main
+            self.n_think = nn.RMSNorm(dm)
+            self.think_proj = nn.Linear(dm, dm, bias=False)
+            self.think_emb = nn.Parameter(torch.randn(dm) * 0.02)
         self.pool = None
         if cfg.patch_pool:
             self.pool = nn.Linear(do, do, bias=False)
@@ -286,6 +302,29 @@ class SpaceHNet(nn.Module):
             mean = tot / cnt.clamp_min(1)
             hb = hb + self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
         u = self.up(self.n_up(hb))
+        K = self.think_k if self.cfg.think else 0
+        if K:  # insert K thought steps after the marker's patch P (rows without a marker: after every patch)
+            ar = torch.arange(T, device=x.device)
+            has = (x == self.cfg.think_marker).any(1)
+            m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)  # (B,)
+            P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)  # (B,)
+            j = torch.arange(n + K, device=x.device)[None]
+            src = torch.where(j <= P[:, None], j, torch.where(j > P[:, None] + K, j - K, 0))
+            seq = u.gather(1, src[..., None].expand(B, n + K, u.shape[-1]))
+            slot = (j > P[:, None]) & (j <= P[:, None] + K)
+            seq = torch.where(slot[..., None], self.think_emb.to(seq.dtype), seq)
+            for k in range(K):  # thought k's input = W_think(RMSNorm(main output at P + k)) + e_think
+                if torch.is_grad_enabled():  # K + 1 main passes: keep one pass of activations, recompute the rest
+                    z = torch.utils.checkpoint.checkpoint(lambda s_: _run(self.main, s_, None)[0], seq,
+                                                          use_reentrant=False)  # fmt: skip
+                else:
+                    z, _ = _run(self.main, seq, None)
+                prev = z.gather(1, (P + k)[:, None, None].expand(B, 1, z.shape[-1]))
+                t = self.think_proj(self.n_think(prev)) + self.think_emb
+                seq = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
+            u, n = seq, n + K
+            pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == P[:, None]), P[:, None] + K,
+                              torch.where(pid > P[:, None], pid + K, pid))  # fmt: skip
         z, _ = _run(self.main, u, None)
         for _ in range(self.cfg.main_loops - 1):
             z, _ = _run(self.main, z + u, None)

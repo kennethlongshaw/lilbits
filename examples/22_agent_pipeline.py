@@ -499,6 +499,8 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
                 x = torch.cat([x, corpus[ix + torch.arange(T, device=dev)].long()])
             for grp in opt.param_groups:
                 grp["lr"] = ex20.fl.lr_at(step - 1, hp["steps"], hp["lr"])
+            if hp.get("think_ks"):  # latent thinking: this batch's number of thought steps
+                model.think_k = rl.choice(hp["think_ks"])
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
                 loss = ex20.ft_loss(model, x, m, n_text)
             opt.zero_grad(set_to_none=True)
@@ -693,6 +695,95 @@ def cmd_sft(a) -> dict:
     print(json.dumps({"stage": 3, "out": a.out, "wall_s": rec["wall_s"], "gpu_kj": rec["gpu_energy_kj"]}), flush=True)
     report_agent(a.out, "stage 3")
     return rec
+
+
+EFFORTS = {"off": 0, "low": 4, "medium": 8, "high": 16}
+
+
+def answer_episode(p) -> tuple[bytes, list[bool]]:
+    """Direct answer: the question, then the answer with no working and no tools (the thinking, if any, is latent)."""
+    return W._turns([(W.USER + p.question + W.END, False), (W.ASSISTANT + p.answer + W.END, True)])
+
+
+@torch.no_grad()
+def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: int = 128, rows: int = 32) -> dict:
+    """Greedy direct answers on the test problems with K thought steps (torch, recomputing the window per byte):
+    accuracy per task and level."""
+    dev = ex20.device()
+    model.eval()
+    model.think_k = K
+    res: dict = {}
+    for lv in levels:
+        probs = sorted(W.test_set(lv, n_per_task), key=lambda q: len(q.question))
+        for i in range(0, len(probs), rows):
+            ps = probs[i : i + rows]
+            pre = [(W.USER + q.question + W.END + W.ASSISTANT).encode() for q in ps]
+            gen = [bytearray() for _ in ps]
+            done = [False] * len(ps)
+            for _ in range(max_new):
+                seqs = [a + bytes(g) for a, g in zip(pre, gen, strict=True)]
+                L = max(map(len, seqs))
+                x = torch.zeros(len(ps), L, dtype=torch.long, device=dev)
+                for r, b in enumerate(seqs):
+                    x[r, : len(b)] = torch.tensor(list(b), device=dev)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    lg = model(x)[0]
+                last = torch.tensor([len(b) - 1 for b in seqs], device=dev)
+                nxt = lg[torch.arange(len(ps), device=dev), last].argmax(-1).tolist()
+                for r, c in enumerate(nxt):
+                    if done[r]:
+                        continue
+                    if c == ord(W.END):
+                        done[r] = True
+                    else:
+                        gen[r].append(c)
+                if all(done):
+                    break
+            for q, g, d in zip(ps, gen, done, strict=True):
+                ok = d and W.score(q, g.decode("utf-8", "replace")) >= 1.0
+                res.setdefault(f"{q.task}/L{lv}", []).append(float(ok))
+    model.think_k = 0
+    return {k: sum(v) / len(v) for k, v in res.items()}
+
+
+def cmd_think(a) -> dict:
+    """Latent reasoning SFT: direct-answer episodes (question -> answer, no working, no tools) at L0-L2 with the smooth
+    curriculum, each batch thinking think_ks[random] steps in the main network after the ASSISTANT byte; then greedy
+    accuracy at L0-L3 for every effort (off / low / medium / high = 0 / 4 / 8 / 16 thoughts). --think-ks 0 is the
+    control (same model and data, never thinks)."""
+    import random
+
+    dev = ex20.device()
+    ck = torch.load(a.src, weights_only=False)
+    cfg = {**ck["cfg"], "think": True}
+    torch.manual_seed(S3["seed"])
+    model = ex20.build(cfg)
+    missing, unexpected = model.load_state_dict(ck["state"], strict=False)
+    assert not unexpected and all(k.startswith(("think_", "n_think")) for k in missing), (missing, unexpected)
+    model = model.to(dev).train()
+    hp = {**S3, "steps": a.steps or S3["steps"], "think_ks": tuple(a.think_ks), "bf16": True}
+    torch.cuda.set_per_process_memory_fraction(0.75)
+    rng = random.Random(hp["seed"])
+    levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1)] for lv in range(3)]
+    print(f"think SFT (from {a.src}): {sum(map(len, levels))} direct-answer episodes over L0-L2, thoughts "
+          f"{hp['think_ks']}", flush=True)  # fmt: skip
+    del rng
+    rec = train_levels(model, cfg, levels, hp, None, a.log_every, "think")
+    model.think_k = 0
+    cfg = {**cfg, "think_sft": {**hp, **rec, "from": a.src}}
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
+    ev = {}
+    for name, K in EFFORTS.items():
+        if a.efforts and name not in a.efforts:
+            continue
+        t = time.perf_counter()
+        ev[name] = think_eval(model, K, a.eval_n)
+        print(json.dumps({"effort": name, "K": K, "s": round(time.perf_counter() - t),
+                          **{lv: round(sum(v for k, v in ev[name].items() if k.endswith(lv)) / 4, 3)
+                             for lv in ("L0", "L1", "L2", "L3")}}), flush=True)  # fmt: skip
+    Path(a.out).with_suffix(".think.json").write_text(json.dumps(ev, indent=1))
+    return ev
 
 
 def report_agent(ckpt: str, name: str) -> dict:
@@ -1094,6 +1185,15 @@ def main() -> None:
     tb.add_argument("ckpts", nargs="+")
     tb.add_argument("--window", type=int, default=4096)
     tb.add_argument("--tools", action="store_true", help="score the Hermes function-calling test split instead")
+    th = sub.add_parser("think", help="latent-reasoning SFT on direct answers, then accuracy per effort")
+    th.add_argument("src")
+    th.add_argument("out")
+    th.add_argument("--think-ks", type=int, nargs="+", default=[0, 4, 8, 16], help="thought steps sampled per batch")
+    th.add_argument("--steps", type=int, default=0)
+    th.add_argument("--n-per-task", type=int, default=3000)
+    th.add_argument("--eval-n", type=int, default=100)
+    th.add_argument("--log-every", type=int, default=100)
+    th.add_argument("--efforts", nargs="*", choices=list(EFFORTS), help="efforts to evaluate (default all)")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
@@ -1160,7 +1260,7 @@ def main() -> None:
     if a.cmd == "eval":
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
-    cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "grpo": cmd_grpo,
+    cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "think": cmd_think, "grpo": cmd_grpo,
             "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow,
             "perturb": cmd_perturb, "widen": cmd_widen, "testbpb": cmd_testbpb, "tune": cmd_tune}  # fmt: skip
     cmds[a.cmd](a)
