@@ -256,6 +256,7 @@ class SpaceHNet(nn.Module):
             self.n_think = nn.RMSNorm(dm)
             self.think_proj = nn.Linear(dm, dm, bias=False)
             self.think_emb = nn.Parameter(torch.randn(dm) * 0.02)
+            self.halt = nn.Linear(dm, 1)  # p(stop after this thought)
         self.pool = None
         if cfg.patch_pool:
             self.pool = nn.Linear(do, do, bias=False)
@@ -302,16 +303,21 @@ class SpaceHNet(nn.Module):
             mean = tot / cnt.clamp_min(1)
             hb = hb + self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
         u = self.up(self.n_up(hb))
-        K = self.think_k if self.cfg.think else 0
-        if K:  # insert K thought steps after the marker's patch P (rows without a marker: after every patch)
+        Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
+        Kv = Kv.to(x.device) if torch.is_tensor(Kv) else torch.full((B,), int(Kv), device=x.device)
+        K = int(Kv.max()) if B else 0
+        think_at = None
+        if K:  # insert Kv[b] thought steps after the marker's patch P (rows without a marker: after every patch)
             ar = torch.arange(T, device=x.device)
             has = (x == self.cfg.think_marker).any(1)
             m_pos = torch.where(has, torch.where(x == self.cfg.think_marker, ar, T).amin(1), T)  # (B,)
             P = torch.where(has, pid.gather(1, m_pos.clamp_max(T - 1)[:, None])[:, 0], n - 1)  # (B,)
+            Pc, Kc = P[:, None], Kv[:, None]
             j = torch.arange(n + K, device=x.device)[None]
-            src = torch.where(j <= P[:, None], j, torch.where(j > P[:, None] + K, j - K, 0))
+            src = torch.where(j <= Pc, j, torch.where(j > Pc + Kc, j - Kc, 0)).clamp_max(n - 1)
             seq = u.gather(1, src[..., None].expand(B, n + K, u.shape[-1]))
-            slot = (j > P[:, None]) & (j <= P[:, None] + K)
+            seq = torch.where(((j > Pc + Kc) & (j - Kc >= n))[..., None], 0, seq)  # the tail of shorter rows
+            slot = (j > Pc) & (j <= Pc + Kc)
             seq = torch.where(slot[..., None], self.think_emb.to(seq.dtype), seq)
             for k in range(K):  # thought k's input = W_think(RMSNorm(main output at P + k)) + e_think
                 if torch.is_grad_enabled():  # K + 1 main passes: keep one pass of activations, recompute the rest
@@ -321,14 +327,22 @@ class SpaceHNet(nn.Module):
                     z, _ = _run(self.main, seq, None)
                 prev = z.gather(1, (P + k)[:, None, None].expand(B, 1, z.shape[-1]))
                 t = self.think_proj(self.n_think(prev)) + self.think_emb
-                seq = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
+                new = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
+                seq = torch.where((k < Kv)[:, None, None], new, seq)
             u, n = seq, n + K
-            pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == P[:, None]), P[:, None] + K,
-                              torch.where(pid > P[:, None], pid + K, pid))  # fmt: skip
+            pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == Pc), Pc + Kc,
+                              torch.where(pid > Pc, pid + Kc, pid))  # fmt: skip
+            think_at = (P, Kv)
         z, _ = _run(self.main, u, None)
         for _ in range(self.cfg.main_loops - 1):
             z, _ = _run(self.main, z + u, None)
         st = {"bytes_per_patch": b.numel() / b.sum().item()}
+        if think_at is not None:  # the thoughts' main outputs (B, K, d_main), valid (B, K), and their halt logits
+            P, Kv = think_at
+            idx = (P[:, None] + 1 + torch.arange(K, device=x.device)[None]).clamp_max(n - 1)
+            st["thoughts"] = z.gather(1, idx[..., None].expand(B, K, z.shape[-1]))
+            st["thought_valid"] = torch.arange(K, device=x.device)[None] < Kv[:, None]
+            st["halt_logits"] = self.halt(self.n_think(st["thoughts"]))[..., 0]
         if self.level2 is not None:  # patches -> learned chunks -> patches
             valid = torch.arange(n, device=x.device)[None] < b.sum(1, keepdim=True)
             z, st2 = self.level2(z, valid)
@@ -348,6 +362,34 @@ class SpaceHNet(nn.Module):
         if self.mtp_heads is not None and self.training:
             st["hidden"] = y
         return logits, st
+
+    def render_logits(self, thoughts: torch.Tensor, words: torch.Tensor) -> torch.Tensor:
+        """Decode thoughts (N, d_main) as bytes through the byte encoder / decoder from a fresh state: the stream is
+        the marker byte then `words` (N, L); every byte reads down(rms(thought)). -> next-byte logits (N, L + 1, 256)
+        for the targets words[:, 0], ..., words[:, L - 1], then one more."""
+        x = torch.cat([words.new_full((words.shape[0], 1), self.cfg.think_marker), words], 1)
+        h, _ = _run(self.encoder, self.embed(x), None)
+        zd = self.down(self.n_down(thoughts))[:, None]
+        y, _ = _run(self.decoder, zd + self.residual(h), None)
+        return self.norm(y) @ self.embed.weight.t()
+
+    @torch.no_grad()
+    def render(self, thoughts: torch.Tensor, max_len: int = 32, stop: int = 32) -> list[bytes]:
+        """Greedy bytes from each thought (N, d_main), up to the `stop` byte (space)."""
+        N = thoughts.shape[0]
+        w = torch.zeros(N, 0, dtype=torch.long, device=thoughts.device)
+        done = torch.zeros(N, dtype=torch.bool, device=thoughts.device)
+        for _ in range(max_len):
+            nxt = self.render_logits(thoughts, w)[:, -1].argmax(-1)
+            done = done | (nxt == stop)
+            w = torch.cat([w, nxt[:, None]], 1)
+            if done.all():
+                break
+        out = []
+        for row in w.tolist():
+            b = bytes(row)
+            out.append(b[: b.index(bytes([stop]))] if bytes([stop]) in b else b)
+        return out
 
     def loss(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
         """x: (B, T+1) bytes -> mean next-byte CE (nats)."""

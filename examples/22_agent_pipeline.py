@@ -471,8 +471,8 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
     dev = ex20.device()
     data = []
     for pairs in levels:
-        x, m, ln = pack(pairs)
-        data.append((x.to(dev), m.to(dev), ln.to(dev)))
+        x, m, ln = pack([q[:2] for q in pairs])
+        data.append((x.to(dev), m.to(dev), ln.to(dev), [q[2] if len(q) > 2 else None for q in pairs]))
     opt = make_opt(model, hp)  # AdamW, or Muon with hp optim "muon_ds"
     g = torch.Generator(device=dev).manual_seed(hp["seed"])
     rl = random.Random(hp["seed"])
@@ -486,7 +486,7 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
                 lv = rl.randrange(k)
             else:
                 lv = k + 1 if k < top and rl.random() < prog - k else k
-            X, M, ln = data[lv]
+            X, M, ln, EX = data[lv]
             idx = torch.randint(0, len(X), (hp["rows"],), device=dev, generator=g)
             T = min(X.shape[1], max(128, 1 << (int(ln[idx].max()) - 1).bit_length()))
             idx = idx[: max(4, min(len(idx), hp["max_bytes"] // T))]
@@ -502,7 +502,10 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
             if hp.get("think_ks"):  # latent thinking: this batch's number of thought steps
                 model.think_k = rl.choice(hp["think_ks"])
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bool(hp.get("bf16"))):
-                loss = ex20.ft_loss(model, x, m, n_text)
+                if "loss_fn" in hp:  # a custom loss that also gets each task row's extras (e.g. thought targets)
+                    loss = hp["loss_fn"](model, x, m, n_text, [EX[i] for i in idx.tolist()])
+                else:
+                    loss = ex20.ft_loss(model, x, m, n_text)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -546,7 +549,7 @@ def load_think(src: str, think: bool):
     cfg = {**ck["cfg"], "think": bool(think or ck["cfg"].get("think", False))}
     model = ex20.build(cfg)
     missing, unexpected = model.load_state_dict(ck["state"], strict=False)
-    assert not unexpected and all(k.startswith(("think_", "n_think")) for k in missing), (missing, unexpected)
+    assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
     return model, ck, cfg
 
 
@@ -721,20 +724,63 @@ def cmd_sft(a) -> dict:
 EFFORTS = {"off": 0, "low": 4, "medium": 8, "high": 16}
 
 
+THINK_CAP = 16
+
+
+def thought_words(p) -> list[bytes]:
+    """The worked trace as one word per thought (knights: one case and its verdict, e.g. KKN:x), at most THINK_CAP."""
+    ws = W.solution(p)[0].split()
+    if p.task == "knights_knaves":
+        ws = [f"{a}:{b}" for a, b in zip(ws[1::2], ws[2::2], strict=True)]
+    return [w.encode() for w in ws[:THINK_CAP]]
+
+
+def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: float = 0.1):
+    """Answer CE after len(trace) thoughts per row + each thought decoding its trace word through the byte decoder
+    (fresh state, then a space) + the halt head: stop after the last trace word."""
+    dev = x.device
+    Kv = torch.tensor([len(e) for e in extras], device=dev)
+    model.think_k = Kv
+    logits, st = model(x[:, :-1])
+    ce = F.cross_entropy(logits.transpose(1, 2), x[:, 1:], reduction="none")
+    mf = m.float()
+    ans = (ce * mf).sum() / mf.sum()
+    valid = st["thought_valid"]
+    th = st["thoughts"][valid]  # (N, d_main), row-major: row b's thoughts 0..Kv[b]-1
+    words = [w + b" " for e in extras for w in e]
+    L = max(map(len, words))
+    tgt = torch.zeros(len(words), L, dtype=torch.long, device=dev)
+    tm = torch.zeros(len(words), L, device=dev)
+    for i, w in enumerate(words):
+        tgt[i, : len(w)] = torch.tensor(list(w), device=dev)
+        tm[i, : len(w)] = 1
+    rl = model.render_logits(th, tgt[:, :-1])
+    dec = (F.cross_entropy(rl.transpose(1, 2).float(), tgt, reduction="none") * tm).sum() / tm.sum()
+    k = torch.arange(valid.shape[1], device=dev)[None]
+    hl = st["halt_logits"].float()
+    halt = F.binary_cross_entropy_with_logits(hl, (k == Kv[:, None] - 1).float(), reduction="none")
+    halt = (halt * valid).sum() / valid.sum()
+    model.think_k = 0
+    return ans + w_dec * dec + w_halt * halt
+
+
 def answer_episode(p) -> tuple[bytes, list[bool]]:
     """Direct answer: the question, then the answer with no working and no tools (the thinking, if any, is latent)."""
     return W._turns([(W.USER + p.question + W.END, False), (W.ASSISTANT + p.answer + W.END, True)])
 
 
 @torch.no_grad()
-def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: int = 128, rows: int = 32) -> dict:
+def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: int = 128, rows: int = 32,
+               halt: bool = False) -> dict:
     """Greedy direct answers on the test problems with K thought steps (torch, recomputing the window per byte):
-    accuracy per task and level."""
+    accuracy per task and level. halt: K is the cap; each problem stops at the first thought whose halt head says
+    stop (p > 0.5)."""
     dev = ex20.device()
     model.eval()
     model.think_k = K
     res: dict = {}
     per: dict = {}
+    used: list = []
     for lv in levels:
         probs = sorted(W.test_set(lv, n_per_task), key=lambda q: len(q.question))
         for i in range(0, len(probs), rows):
@@ -742,6 +788,18 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
             pre = [(W.USER + q.question + W.END + W.ASSISTANT).encode() for q in ps]
             gen = [bytearray() for _ in ps]
             done = [False] * len(ps)
+            if halt and K:  # each problem's thought count: the first halt, else the cap
+                L0 = max(map(len, pre))
+                x0 = torch.zeros(len(ps), L0, dtype=torch.long, device=dev)
+                for r, b in enumerate(pre):
+                    x0[r, : len(b)] = torch.tensor(list(b), device=dev)
+                model.think_k = K
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    hl = model(x0)[1]["halt_logits"].float()
+                stop = hl > 0
+                kv = torch.where(stop.any(1), stop.float().argmax(1) + 1, torch.full_like(stop[:, 0], K, dtype=torch.long))
+                model.think_k = kv
+                used.extend(kv.tolist())
             for _ in range(max_new):
                 seqs = [a + bytes(g) for a, g in zip(pre, gen, strict=True)]
                 L = max(map(len, seqs))
@@ -768,6 +826,8 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
     model.think_k = 0
     out = {k: sum(v) / len(v) for k, v in res.items()}
     out["_per_problem"] = per
+    if used:
+        out["_thoughts_used"] = sum(used) / len(used)
     return out
 
 
@@ -784,18 +844,24 @@ def cmd_think(a) -> dict:
     torch.manual_seed(S3["seed"])
     model = ex20.build(cfg)
     missing, unexpected = model.load_state_dict(ck["state"], strict=False)
-    assert not unexpected and all(k.startswith(("think_", "n_think")) for k in missing), (missing, unexpected)
+    assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"], "think_ks": tuple(a.think_ks), "bf16": True}
     torch.cuda.set_per_process_memory_fraction(0.75)
     rng = random.Random(hp["seed"])
-    levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1)] for lv in range(3)]
-    print(f"think SFT (from {a.src}): {sum(map(len, levels))} direct-answer episodes over L0-L2, thoughts "
-          f"{hp['think_ks']}", flush=True)  # fmt: skip
+    if a.trace:  # thoughts = the worked trace, one word each, decodable; halt after the last; answer after them
+        hp.pop("think_ks")
+        hp["loss_fn"], hp["trace"] = trace_think_loss, True
+        levels = [[(*answer_episode(p), thought_words(p)) for p in W.problems("train", lv, a.n_per_task, block=1)]
+                  for lv in range(3)]  # fmt: skip
+    else:
+        levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1)] for lv in range(3)]
+    print(f"think SFT (from {a.src}): {sum(map(len, levels))} direct-answer episodes over L0-L2, "
+          f"{'trace thoughts' if a.trace else 'thoughts ' + str(hp['think_ks'])}", flush=True)  # fmt: skip
     del rng
     rec = train_levels(model, cfg, levels, hp, None, a.log_every, "think")
     model.think_k = 0
-    cfg = {**cfg, "think_sft": {**hp, **rec, "from": a.src}}
+    cfg = {**cfg, "think_sft": {**{k: v for k, v in hp.items() if k != "loss_fn"}, **rec, "from": a.src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
     ev = {}
@@ -803,12 +869,44 @@ def cmd_think(a) -> dict:
         if a.efforts and name not in a.efforts:
             continue
         t = time.perf_counter()
-        ev[name] = think_eval(model, K, a.eval_n)
+        ev[name] = think_eval(model, K, a.eval_n, halt=bool(a.trace))
         print(json.dumps({"effort": name, "K": K, "s": round(time.perf_counter() - t),
+                          "thoughts_used": round(ev[name].get("_thoughts_used", K), 2),
                           **{lv: round(sum(v for k, v in ev[name].items() if k.endswith("/" + lv)) / 4, 3)
                              for lv in ("L0", "L1", "L2", "L3")}}), flush=True)  # fmt: skip
+    if a.trace:
+        ev["fidelity"] = thought_fidelity(model)
+        print(json.dumps({"thought_fidelity": ev["fidelity"]}), flush=True)
     Path(a.out).with_suffix(".think.json").write_text(json.dumps(ev, indent=1))
     return ev
+
+
+@torch.no_grad()
+def thought_fidelity(model, n_per_task: int = 25, show: int = 1) -> dict:
+    """Read the thoughts: with K = len(trace) thoughts per test problem, render each through the byte decoder and
+    compare with its trace word. -> exact-word rate per task and level (and a few printed examples)."""
+    dev = ex20.device()
+    model.eval()
+    out: dict = {}
+    for lv in range(4):
+        for task in ("knights_knaves", "circuit_logic", "mini_sudoku", "course_schedule"):
+            ps = [q for q in W.test_set(lv, n_per_task) if q.task == task]
+            hit = tot = 0
+            for i, q in enumerate(ps):
+                words = thought_words(q)
+                x = torch.tensor([list((W.USER + q.question + W.END + W.ASSISTANT).encode())], device=dev)
+                model.think_k = len(words)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    st = model(x)[1]
+                    said = model.render(st["thoughts"][0].float())
+                hit += sum(a == b for a, b in zip(said, words, strict=True))
+                tot += len(words)
+                if i < show:
+                    print(f"  {task} L{lv}: trace {b' '.join(words).decode()!r}\n    thoughts "
+                          f"{b' '.join(said).decode('utf-8', 'replace')!r}", flush=True)  # fmt: skip
+            out[f"{task}/L{lv}"] = hit / max(1, tot)
+    model.think_k = 0
+    return out
 
 
 def report_agent(ckpt: str, name: str, think: int | None = None) -> dict:
@@ -1232,6 +1330,7 @@ def main() -> None:
     th.add_argument("--eval-n", type=int, default=100)
     th.add_argument("--log-every", type=int, default=100)
     th.add_argument("--efforts", nargs="*", choices=list(EFFORTS), help="efforts to evaluate (default all)")
+    th.add_argument("--trace", action="store_true", help="thoughts supervised to decode the worked trace + halt head")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
