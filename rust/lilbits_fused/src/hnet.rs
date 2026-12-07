@@ -11,6 +11,9 @@
 //! align 0 ("end") steps the main stack on the first space-like byte after a word, align 1 ("start") on the byte
 //! after it; a step is forced every max_patch bytes after the last one. Prefill runs each stack on whole blocks of
 //! bytes (the main stack on the block's boundary rows only). Batch 1, one thread.
+//!
+//! Optional `pool` (SpaceHNet patch_pool): the main input at a boundary is up(rms(h + pool(mean of the previous
+//! patch's h))). The running sum and count of the current patch's h are carried after zd (zd_len floats).
 
 use super::*;
 
@@ -24,6 +27,8 @@ pub struct HModel {
     res: Mat,
     align: i32,
     max_patch: i32,
+    /// rows 0 = none
+    pool: Mat,
 }
 
 impl HModel {
@@ -37,6 +42,7 @@ impl HModel {
         res: Mat,
         align: i32,
         max_patch: i32,
+        pool: Option<Mat>,
     ) -> Self {
         HModel {
             enc,
@@ -47,6 +53,7 @@ impl HModel {
             res,
             align,
             max_patch,
+            pool: pool.unwrap_or(Mat { rows: 0, cols: 0, cpad: 0, fmt: 0, w: core::ptr::null(), s: core::ptr::null(), rpad: 0 }),
         }
     }
 }
@@ -60,6 +67,7 @@ pub struct HModelV<'a> {
     pub res: MatV<'a>,
     pub align: i32,
     pub max_patch: usize,
+    pub pool: Option<MatV<'a>>,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -92,7 +100,13 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         res: unsafe { view_mat(&m.res) },
         align: m.align,
         max_patch: m.max_patch.max(0) as usize,
+        pool: if m.pool.rows > 0 { Some(unsafe { view_mat(&m.pool) }) } else { None },
     }
+}
+
+/// Floats carried in `zd`: the current patch's down row (enc dpad), then with pool the running h sum (dpad) and count.
+pub fn hnet_zd_len(m: &HModelV) -> usize {
+    if m.pool.is_some() { 2 * m.enc.dp + 1 } else { m.enc.dp }
 }
 
 pub fn hnet_state_len(m: &HModelV) -> usize {
@@ -165,6 +179,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (xm, w) = w.split_at_mut(bt_max * pm);
     let (rest_m, w) = w.split_at_mut(rest_len(mn, bt_max));
     let (nm, _) = w.split_at_mut(bt_max * pm);
+    let (zd_row, pacc) = r.zd.split_at_mut(po);
     let tt = r.toks.len();
     let mut rows = Vec::with_capacity(bt_max);
     let mut t0 = 0;
@@ -178,14 +193,50 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         // main stack on the block's boundary rows
         rows.clear();
         for t in 0..bt {
-            if is_boundary(m, r.toks[t0 + t], r.bst) {
+            let b = is_boundary(m, r.toks[t0 + t], r.bst);
+            if m.pool.is_some() {
+                // pacc = [sum of h over the current patch (po) | count]; at a boundary its mean goes to row nb of yb
+                let (sum, cnt) = pacc.split_at_mut(po);
+                if b {
+                    let row = &mut yb[rows.len() * po..(rows.len() + 1) * po];
+                    let k = if cnt[0] > 0.0 { 1.0 / cnt[0] } else { 0.0 };
+                    for (y, s) in row[..d].iter_mut().zip(&sum[..d]) {
+                        *y = s * k;
+                    }
+                    sum[..d].copy_from_slice(&hb[t * po..t * po + d]);
+                    cnt[0] = 1.0;
+                } else {
+                    for (s, h) in sum[..d].iter_mut().zip(&hb[t * po..t * po + d]) {
+                        *s += h;
+                    }
+                    cnt[0] += 1.0;
+                }
+            }
+            if b {
                 rows.push(t);
             }
         }
         let nb = rows.len();
         if nb > 0 {
-            for (i, &t) in rows.iter().enumerate() {
-                rms(&hb[t * po..(t + 1) * po], &mut no[i * po..(i + 1) * po], d, eps);
+            if let Some(pool) = &m.pool {
+                // zb = pool(previous patch means); then the main input row is rms(h + zb)
+                let inp = MatIn {
+                    x: yb,
+                    ldx: po,
+                    t: nb,
+                    cols: d,
+                };
+                matmul(simd, pool, inp, zb, po, false, 1);
+                for (i, &t) in rows.iter().enumerate() {
+                    for (z, h) in zb[i * po..i * po + d].iter_mut().zip(&hb[t * po..t * po + d]) {
+                        *z += h;
+                    }
+                    rms(&zb[i * po..(i + 1) * po], &mut no[i * po..(i + 1) * po], d, eps);
+                }
+            } else {
+                for (i, &t) in rows.iter().enumerate() {
+                    rms(&hb[t * po..(t + 1) * po], &mut no[i * po..(i + 1) * po], d, eps);
+                }
             }
             let inp = MatIn {
                 x: no,
@@ -218,10 +269,10 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         let mut next = 0;
         for t in 0..bt {
             if next < nb && rows[next] == t {
-                r.zd[..d].copy_from_slice(&zb[next * po..next * po + d]);
+                zd_row[..d].copy_from_slice(&zb[next * po..next * po + d]);
                 next += 1;
             }
-            for (y, z) in yb[t * po..t * po + d].iter_mut().zip(&r.zd[..d]) {
+            for (y, z) in yb[t * po..t * po + d].iter_mut().zip(&zd_row[..d]) {
                 *y += z;
             }
         }
@@ -270,6 +321,14 @@ pub unsafe extern "C" fn hnet_work_floats(m: *const HModel, bt: i32) -> i64 {
 /// # Safety
 /// As `hnet_work_floats`.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_zd_floats(m: *const HModel) -> i64 {
+    let mv = unsafe { view(&*m) };
+    hnet_zd_len(&mv) as i64
+}
+
+/// # Safety
+/// As `hnet_work_floats`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn hnet_state_floats(m: *const HModel) -> i64 {
     let mv = unsafe { view(&*m) };
     hnet_state_len(&mv) as i64
@@ -278,7 +337,7 @@ pub unsafe extern "C" fn hnet_state_floats(m: *const HModel) -> i64 {
 /// Run t bytes from the carried state. Returns the number of main-stack steps taken.
 ///
 /// # Safety
-/// toks[t], state[hnet_state_floats], zd[enc dpad], bst[3], logits[(all ? t : 1) * vocab], work[hnet_work_floats(bt)].
+/// toks[t], state[hnet_state_floats], zd[hnet_zd_floats], bst[3], logits[(all ? t : 1) * vocab], work[hnet_work_floats(bt)].
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn hnet_forward(
@@ -304,7 +363,7 @@ pub unsafe extern "C" fn hnet_forward(
         HRun {
             toks: core::slice::from_raw_parts(toks, t),
             state: core::slice::from_raw_parts_mut(state, hnet_state_len(&mv)),
-            zd: core::slice::from_raw_parts_mut(zd, mv.enc.dp),
+            zd: core::slice::from_raw_parts_mut(zd, hnet_zd_len(&mv)),
             bst: &mut *(bst as *mut [i32; 3]),
             logits: core::slice::from_raw_parts_mut(logits, nl),
             all_logits: all_logits != 0,
@@ -340,7 +399,7 @@ pub unsafe extern "C" fn hnet_generate(
     let (state, zd, bst, logits, work, out) = unsafe {
         (
             core::slice::from_raw_parts_mut(state, hnet_state_len(&mv)),
-            core::slice::from_raw_parts_mut(zd, mv.enc.dp),
+            core::slice::from_raw_parts_mut(zd, hnet_zd_len(&mv)),
             &mut *(bst as *mut [i32; 3]),
             core::slice::from_raw_parts_mut(logits, mv.enc.vocab),
             core::slice::from_raw_parts_mut(work, hnet_work_len(&mv, 1)),

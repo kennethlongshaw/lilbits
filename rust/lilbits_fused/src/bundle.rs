@@ -202,12 +202,13 @@ impl Session {
                 b.mat("res", do_, do_, po, fmt)?,
                 hm[0] as i32,
                 hm[1] as i32,
+                if b.has("pool.w") { Some(b.mat("pool", do_, do_, po, fmt)?) } else { None },
             ));
             let nw = unsafe { hnet::hnet_work_floats(&*m, block) } as usize;
             let ns = unsafe { hnet::hnet_state_floats(&*m) } as usize;
             Ok(Session {
                 state: vec![0.0; ns],
-                zd: vec![0.0; po as usize],
+                zd: vec![0.0; unsafe { hnet::hnet_zd_floats(&*m) } as usize],
                 bst: [-1, -1, 0],
                 logits: vec![0.0; 256],
                 work: vec![0.0; nw],

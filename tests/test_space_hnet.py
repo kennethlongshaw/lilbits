@@ -196,3 +196,25 @@ def test_grassmann_main_stream_matches_parallel_and_is_causal(align, outer):
     s = SpaceHNetStream(m)
     out = torch.stack([s.feed(int(b)) for b in x[0]])
     assert (out - ref[0]).abs().max() < 1e-4
+
+
+@pytest.mark.parametrize("align", ["end", "start"])
+def test_patch_pool_engine_matches_torch(align):
+    """patch_pool: the engine's carried patch sum / count gives the torch pooled main input, in one call and split."""
+    torch.manual_seed(1)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=2, n_main=2, n_dec=2,
+                                  align=align, max_patch=8, patch_pool=True))  # fmt: skip
+    with torch.no_grad():
+        nn.init.normal_(m.pool.weight, std=0.2)  # zero-init in training: make the pooled path matter here
+    m.eval()
+    x = toks()
+    with torch.no_grad():
+        ref, _ = m(x)
+    lm = fused_hnet.FusedHNet(fused_hnet.export(m, "f32"), block=16)
+    assert np.abs(lm.logits_all(x[0].numpy()) - ref[0].numpy()).max() < 1e-4
+    lm.reset()
+    lm.prefill(x[0, :37].numpy())
+    assert np.abs(lm.logits_all(x[0, 37:].numpy()) - ref[0, 37:].numpy()).max() < 1e-4
+    with torch.no_grad():  # the pooled input changes the output (the test would pass vacuously otherwise)
+        nn.init.zeros_(m.pool.weight)
+        assert (m(x)[0] - ref).abs().max() > 1e-3

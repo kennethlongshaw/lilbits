@@ -59,8 +59,6 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     c = model.cfg
     if getattr(c, "main_loops", 1) > 1:
         raise ValueError("the engine runs the main network once per patch: main_loops > 1 is torch only")
-    if getattr(c, "patch_pool", False):
-        raise ValueError("patch_pool is torch only (the engine has no pooled patch input yet)")
     if getattr(c, "patching", "space") != "space" or getattr(c, "inner_layers", 0):
         raise ValueError("the engine decides patches by the space rule: patching='learned' is torch only")
     sd = {k: v.detach().float().cpu().numpy() for k, v in model.state_dict().items()}
@@ -77,6 +75,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     out.update({f"up.{k}": v for k, v in _tiles(sd["up.weight"] * sd["n_up.weight"][None], fmt, po).items()})
     out.update({f"down.{k}": v for k, v in _tiles(sd["down.weight"] * sd["n_down.weight"][None], fmt, pm).items()})
     out.update({f"res.{k}": v for k, v in _tiles(sd["residual.weight"], fmt, po).items()})
+    if getattr(c, "patch_pool", False):  # main input = up(rms(h + pool(mean of the previous patch's h)))
+        out.update({f"pool.{k}": v for k, v in _tiles(sd["pool.weight"], fmt, po).items()})
     out["hmeta"] = np.array([ALIGN[c.align], c.max_patch, FMT[fmt]], np.int64)
     return out
 
@@ -91,6 +91,7 @@ class _HModel(C.Structure):
         ("res", _Mat),
         ("align", C.c_int),
         ("max_patch", C.c_int),
+        ("pool", _Mat),
     ]
 
 
@@ -103,6 +104,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_work_floats.restype = C.c_long
     lib.hnet_state_floats.argtypes = [m]
     lib.hnet_state_floats.restype = C.c_long
+    lib.hnet_zd_floats.argtypes = [m]
+    lib.hnet_zd_floats.restype = C.c_long
     f32, i32 = fp(np.float32), fp(np.int32)
     lib.hnet_forward.argtypes = [m, i32, C.c_int, f32, f32, i32, f32, C.c_int, f32, C.c_int]
     lib.hnet_forward.restype = C.c_long
@@ -164,11 +167,12 @@ class FusedHNet:
             mat("res", do, do, enc.dpad),
             align,
             max_patch,
+            mat("pool", do, do, enc.dpad) if "pool.w" in self.arr else _Mat(),
         )
         self.block = block
         self.work = np.zeros(self.lib.hnet_work_floats(C.byref(self.m), block), np.float32)
         self.S = np.zeros(self.lib.hnet_state_floats(C.byref(self.m)), np.float32)
-        self.zd = np.zeros(enc.dpad, np.float32)
+        self.zd = np.zeros(self.lib.hnet_zd_floats(C.byref(self.m)), np.float32)
         self.bst = np.array([-1, -1, 0], np.int32)
         self.logits = np.zeros(256, np.float32)
         self.main_steps = 0
