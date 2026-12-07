@@ -1,0 +1,56 @@
+{
+ "think": {
+  "train_s": 307,
+  "bpb_second_half_K0": 1.3101,
+  "bpb_second_half_K4": 1.3176,
+  "bpb_second_half_K8": 1.3191,
+  "thoughts_row0": [
+   "Year",
+   "Yes",
+   "Yes",
+   "Yes",
+   "Yes",
+   "Yestern",
+   "Yestern",
+   "Yestern"
+  ],
+  "thoughts_row1": [
+   "Yea",
+   "Yea",
+   "Yestern",
+   "Yestern",
+   "Yestern",
+   "Yestern",
+   "Yestern",
+   "Yestern"
+  ],
+  "cos_consecutive_thoughts": 0.998
+ },
+ "ctrl": {
+  "train_s": 110,
+  "bpb_second_half_K0": 1.2843,
+  "bpb_second_half_K4": 1.3102,
+  "bpb_second_half_K8": 1.3207,
+  "thoughts_row0": [
+   "2nd",
+   "Y",
+   "Ndalk",
+   "The",
+   "The",
+   "Recall",
+   "24",
+   "\n\n="
+  ],
+  "thoughts_row1": [
+   "Tate",
+   "4",
+   "Y",
+   "1986",
+   "\n\nAndrew",
+   "\n",
+   "Eterated",
+   "192"
+  ],
+  "cos_consecutive_thoughts": 0.573
+ }
+}

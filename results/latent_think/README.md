@@ -22,3 +22,18 @@ whose input is W_think(RMSNorm(its previous output)) + e_think, after the ASSIST
 - Thought fidelity (exact trace word, 25 test problems per task): knights 75-94% at L0-L2 (but the `ok` verdict
   is usually wrong), course 32-72%, circuit 26-59%, sudoku 11-40%; L3 knights 0% (its 32 cases exceed the 16 cap).
   Examples in `thoughts_examples.txt`.
+
+## Can pretraining alone train thinking? (small test, `pretrain_think_test.py`)
+
+300 more steps from the pool + enc 2 / dec 2 checkpoint (WikiText + prose, 1-4 KB windows, Muon lr 1e-3), K in {0, 4, 8}
+thoughts after the middle patch of every window, vs the same 300 steps with none. Held-out WikiText, 48 x 2 KB windows,
+bpb of the second half:
+
+| model | K = 0 | K = 4 | K = 8 | consecutive-thought cosine | thoughts decoded |
+|---|---|---|---|---|---|
+| trained with thoughts | 1.310 | 1.318 | 1.319 | 0.998 | Year, Yes, Yes, Yestern, Yestern, ... |
+| control (no thoughts) | **1.284** | 1.310 | 1.321 | 0.573 | 2nd, Y, Ndalk, The, ... |
+
+No: next-byte loss gives thoughts nothing to do. They collapse to one fixed point, more thoughts never help, and
+training with them costs 0.026 bpb at K = 0 (and 2.8x the step time). Thinking has to be taught by SFT (trace targets)
+and RL.
