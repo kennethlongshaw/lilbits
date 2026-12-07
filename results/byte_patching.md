@@ -113,3 +113,18 @@ of ~2 words 1.808 / 1.459, thin word level + inner 4x352 1.825 / 1.478, word lev
 1,000 steps, 0.056 apart at 9,389). Full run of w256 with DeepSeek Muon (`runs/10m_h2_w256_muon`, 46 min) against the
 space 10M with Muon: WikiText 1.475 vs 1.388 (16 KB: 1.468 vs 1.380), Hermes 0.908 vs 0.765. At ~10M the learned
 second level loses ~0.09 bpb for 27% fewer MACs per byte; space 10M + Muon stays the best model.
+
+#### Space patches -> Grassmann word level -> learned Grassmann chunk level (2026-12-07)
+
+`--size 10m_h2g` (9.88M params, 1.62 MMAC / byte of linears): GDN byte encoder / decoder (1 + 3 x 128, space rule),
+Grassmann word level (2 + 1 x 256, rank 10, per-offset, offsets 1-16 patches), learned router (~3 words per chunk),
+Grassmann inner network (4 x 384, offsets 1-16 chunks). Muon, same data / seed / recipe. Run: `runs/10m_h2g`, 39 min.
+
+| model (all Muon) | WikiText 4 KB | WikiText 16 KB | Hermes FC | MMAC / byte |
+|---|---|---|---|---|
+| space 10M | **1.384** | **1.376** | **0.757** | 2.47 |
+| 2-stage, GDN word + inner (w256) | 1.475 | 1.468 | 0.908 | 1.81 |
+| 2-stage, Grassmann word + inner | 1.535 | 1.530 | 1.072 | 1.62 |
+
+The learned second level already costs ~0.09; Grassmann above the byte level costs another ~0.06 (Hermes +0.16).
+Not taken to the engine.
