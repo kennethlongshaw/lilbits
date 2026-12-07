@@ -77,6 +77,11 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     out.update({f"res.{k}": v for k, v in _tiles(sd["residual.weight"], fmt, po).items()})
     if getattr(c, "patch_pool", False):  # main input = up(rms(h + pool(mean of the previous patch's h)))
         out.update({f"pool.{k}": v for k, v in _tiles(sd["pool.weight"], fmt, po).items()})
+    if getattr(c, "think", False):  # thought input = think(rms(z)) + think_emb, n_think's gain folded in
+        out.update({f"think.{k}": v for k, v in _tiles(sd["think_proj.weight"] * sd["n_think.weight"][None], fmt,
+                                                        pm).items()})  # fmt: skip
+        out["think_emb"] = sd["think_emb"].astype(np.float32)
+        out["hthink"] = np.array([int(getattr(model, "think_k", 0))], np.int64)
     out["hmeta"] = np.array([ALIGN[c.align], c.max_patch, FMT[fmt]], np.int64)
     return out
 
@@ -92,6 +97,9 @@ class _HModel(C.Structure):
         ("align", C.c_int),
         ("max_patch", C.c_int),
         ("pool", _Mat),
+        ("think", _Mat),
+        ("think_emb", C.c_void_p),
+        ("think_k", C.c_int),
     ]
 
 
@@ -106,6 +114,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_state_floats.restype = C.c_long
     lib.hnet_zd_floats.argtypes = [m]
     lib.hnet_zd_floats.restype = C.c_long
+    lib.hnet_set_think.argtypes = [m, C.c_int]
+    lib.hnet_set_think.restype = None
     f32, i32 = fp(np.float32), fp(np.int32)
     lib.hnet_forward.argtypes = [m, i32, C.c_int, f32, f32, i32, f32, C.c_int, f32, C.c_int]
     lib.hnet_forward.restype = C.c_long
@@ -168,6 +178,9 @@ class FusedHNet:
             align,
             max_patch,
             mat("pool", do, do, enc.dpad) if "pool.w" in self.arr else _Mat(),
+            mat("think", dm, dm, main.dpad) if "think.w" in self.arr else _Mat(),
+            self.arr["think_emb"].ctypes.data if "think_emb" in self.arr else None,
+            int(self.arr["hthink"][0]) if "hthink" in self.arr else 0,
         )
         self.block = block
         self.work = np.zeros(self.lib.hnet_work_floats(C.byref(self.m), block), np.float32)
@@ -176,6 +189,10 @@ class FusedHNet:
         self.bst = np.array([-1, -1, 0], np.int32)
         self.logits = np.zeros(256, np.float32)
         self.main_steps = 0
+
+    def set_think(self, k: int) -> None:
+        """Thought steps after the session's first ASSISTANT byte (0 = off); applies until the session has thought."""
+        self.lib.hnet_set_think(C.byref(self.m), int(k))
 
     def weight_bytes(self) -> int:
         return sum(v.nbytes for k, v in self.arr.items() if not k.endswith(("meta", ".rpad")))

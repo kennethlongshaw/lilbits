@@ -473,7 +473,7 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
     for pairs in levels:
         x, m, ln = pack(pairs)
         data.append((x.to(dev), m.to(dev), ln.to(dev)))
-    opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True)
+    opt = make_opt(model, hp)  # AdamW, or Muon with hp optim "muon_ds"
     g = torch.Generator(device=dev).manual_seed(hp["seed"])
     rl = random.Random(hp["seed"])
     top, prog, ema, log, losses, progress = len(levels) - 1, 0.0, None, [], [], []
@@ -527,13 +527,27 @@ def train_levels(model, cfg: dict, levels: list[list[tuple[bytes, list[bool]]]],
     return {**ex20.stage_record(mt, pw, 0, 0.0), "steps": hp["steps"], "progress": progress, "log": log}
 
 
-def engine(ckpt: str):
-    """The checkpoint as the Rust engine runs it (W8A8 export next to the checkpoint)."""
+def engine(ckpt: str, think: int | None = None):
+    """The checkpoint as the Rust engine runs it (W8A8 export next to the checkpoint). think: thought steps after the
+    first ASSISTANT byte (default: the checkpoint's think_k_eval, 0 if it has none)."""
     import numpy as np
 
     ex20.cmd_export(argparse.Namespace(ckpt=ckpt))
     ck = torch.load(ckpt, weights_only=False)
-    return ex20.fl.runtime(dict(np.load(Path(ckpt).with_suffix(".w8a8.npz"))), ck["cfg"])
+    lm = ex20.fl.runtime(dict(np.load(Path(ckpt).with_suffix(".w8a8.npz"))), ck["cfg"])
+    if hasattr(lm, "set_think"):
+        lm.set_think(ck["cfg"].get("think_k_eval", 0) if think is None else think)
+    return lm
+
+
+def load_think(src: str, think: bool):
+    """A checkpoint as a model, with the thinking parameters added (fresh) when `think` and the checkpoint has none."""
+    ck = torch.load(src, weights_only=False)
+    cfg = {**ck["cfg"], "think": bool(think or ck["cfg"].get("think", False))}
+    model = ex20.build(cfg)
+    missing, unexpected = model.load_state_dict(ck["state"], strict=False)
+    assert not unexpected and all(k.startswith(("think_", "n_think")) for k in missing), (missing, unexpected)
+    return model, ck, cfg
 
 
 def pinned(core: int = 2):
@@ -566,13 +580,14 @@ S3 = {"steps": 1000, "replay_3a": 0.2, "rows": 64, "max_bytes": 65536, "lr": 1e-
       "n_per_task": 3000, "wrong_first": 0.3, "replay": 0.0, "gate": 0.2, "seed": 1}  # fmt: skip
 
 
-def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_task: int = 25) -> dict:
+def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_task: int = 25,
+                      think: int | None = None) -> dict:
     """Stage 3/4 eval on the engine (W8A8, one pinned core): every test episode at L0-L3 played greedily with the
     real tool; final-answer accuracy, valid episodes, tool calls that parse, guesses fixed after `check`, tool calls
     and µs per episode; pass@k on the first k_per_task problems per task at L0-L2 (sampled episodes)."""
     import numpy as np
 
-    lm = engine(ckpt)
+    lm = engine(ckpt, think)
     res, lat, calls = {}, [], []
     with pinned():
         for lv in range(4):
@@ -627,7 +642,8 @@ def engine_eval_agent(ckpt: str, n_per_task: int = 100, pass_k: int = 16, k_per_
     out = {k: {m: (sum(v) / len(v) if v else float("nan")) for m, v in r.items()} for k, r in res.items()}
     out["_us_per_episode"] = 1e6 * sum(lat) / len(lat)
     out["_calls_per_episode"] = sum(calls) / len(calls)
-    Path(ckpt).with_suffix(".eval3.json").write_text(json.dumps(out, indent=1))
+    suffix = ".eval3.json" if think is None else f".think{think}.eval3.json"
+    Path(ckpt).with_suffix(suffix).write_text(json.dumps(out, indent=1))
     return out
 
 
@@ -644,10 +660,14 @@ def cmd_sft(a) -> dict:
         torch.manual_seed(S3["seed"])
         model = ex20.build(cfg)
     else:
-        model, ck = ex20.load(a.src)
-        cfg = ck["cfg"]
+        model, ck, cfg = load_think(a.src, bool(getattr(a, "think_ks", None)))
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"]}
+    if getattr(a, "think_ks", None):  # latent thinking after the ASSISTANT byte, thoughts sampled per batch
+        hp["think_ks"] = tuple(a.think_ks)
+        cfg["think_k_eval"] = a.think_eval
+    if getattr(a, "optim", "adamw") != "adamw":
+        hp["optim"] = a.optim
     if getattr(a, "fast", False):  # bf16 autocast, allocator capped below the card (WSL spills instead of OOM)
         hp["bf16"] = True
         torch.cuda.set_per_process_memory_fraction(0.75)
@@ -689,6 +709,7 @@ def cmd_sft(a) -> dict:
     print(f"stage 3 (from {src}): {sum(map(len, levels))} episodes over L0-L2, data built in {data_s:.0f} s",
           flush=True)  # fmt: skip
     rec = train_levels(model, cfg, levels, hp, None, a.log_every, "3")
+    model.think_k = 0
     cfg = {**cfg, "sft": {**hp, **rec, "data_s": data_s, "from": src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
@@ -713,6 +734,7 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
     model.eval()
     model.think_k = K
     res: dict = {}
+    per: dict = {}
     for lv in levels:
         probs = sorted(W.test_set(lv, n_per_task), key=lambda q: len(q.question))
         for i in range(0, len(probs), rows):
@@ -742,8 +764,11 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
             for q, g, d in zip(ps, gen, done, strict=True):
                 ok = d and W.score(q, g.decode("utf-8", "replace")) >= 1.0
                 res.setdefault(f"{q.task}/L{lv}", []).append(float(ok))
+                per.setdefault(f"L{lv}", {})[q.question] = int(ok)  # for paired (McNemar) comparisons
     model.think_k = 0
-    return {k: sum(v) / len(v) for k, v in res.items()}
+    out = {k: sum(v) / len(v) for k, v in res.items()}
+    out["_per_problem"] = per
+    return out
 
 
 def cmd_think(a) -> dict:
@@ -780,14 +805,18 @@ def cmd_think(a) -> dict:
         t = time.perf_counter()
         ev[name] = think_eval(model, K, a.eval_n)
         print(json.dumps({"effort": name, "K": K, "s": round(time.perf_counter() - t),
-                          **{lv: round(sum(v for k, v in ev[name].items() if k.endswith(lv)) / 4, 3)
+                          **{lv: round(sum(v for k, v in ev[name].items() if k.endswith("/" + lv)) / 4, 3)
                              for lv in ("L0", "L1", "L2", "L3")}}), flush=True)  # fmt: skip
     Path(a.out).with_suffix(".think.json").write_text(json.dumps(ev, indent=1))
     return ev
 
 
-def report_agent(ckpt: str, name: str) -> dict:
-    ev = engine_eval_agent(ckpt)
+def report_agent(ckpt: str, name: str, think: int | None = None) -> dict:
+    import os
+
+    if os.environ.get("LILBITS_NO_REPORT"):  # small tests: skip the engine eval
+        return {}
+    ev = engine_eval_agent(ckpt, think=think)
     for metric in ("acc", "valid", "parsed", "fixed", "pass@k", "instruct", "tools", "tool_call"):
         print_levels(f"{name} {metric}", ev, metric)
     print(f"  engine: {ev['_us_per_episode']:.0f} µs / episode, {ev['_calls_per_episode']:.2f} tool calls / episode",
@@ -827,10 +856,12 @@ def cmd_grpo(a) -> dict:
     from lilbits.inference import fused_hnet
 
     dev = ex20.device()
-    model, ck = ex20.load(a.src)
-    cfg = ck["cfg"]
+    model, ck, cfg = load_think(a.src, False)
     model = model.to(dev).train()
-    ref = ex20.load(a.src)[0].to(dev).eval()
+    ref = load_think(a.src, False)[0].to(dev).eval()
+    K = cfg.get("think_k_eval", 0) if getattr(a, "think", None) is None else a.think
+    model.think_k = ref.think_k = K  # rollouts (via the export's hthink) and the torch passes think the same
+    cfg["think_k_eval"] = K
     for q in ref.parameters():
         q.requires_grad_(False)
     hp = {**S4, "steps": a.steps or S4["steps"], "overlap": bool(getattr(a, "overlap", False))}
@@ -839,8 +870,12 @@ def cmd_grpo(a) -> dict:
             prm.requires_grad_(n.startswith("main.") and int(n.split(".")[1]) % 2 == 1)
         hp["train_new"] = True
     sampler = W.AgentSampler(cfg, hp["workers"])
-    opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=hp["lr"], betas=(0.9, 0.95),
-                            weight_decay=hp["wd"])  # fmt: skip
+    if getattr(a, "optim", "adamw") != "adamw":
+        hp["optim"] = a.optim
+        opt = make_opt(model, hp)
+    else:
+        opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=hp["lr"], betas=(0.9, 0.95),
+                                weight_decay=hp["wd"])  # fmt: skip
     fn = lambda x: model(x)[0]
     if getattr(a, "repeat_cost", None) is not None:
         hp["repeat_cost"] = a.repeat_cost
@@ -935,7 +970,10 @@ def cmd_grpo(a) -> dict:
     print(json.dumps({"stage": 4, "out": a.out, "wall_s": rec["wall_s"], "sample_s": sample_s,
                       "gpu_kj": rec["gpu_energy_kj"], "peak_vram_mib": rec["peak_vram_mib"]}), flush=True)  # fmt: skip
     report_agent(a.out, "stage 4")
-    cmd_compare(argparse.Namespace(a=a.src, b=a.out))
+    import os
+
+    if not os.environ.get("LILBITS_NO_REPORT"):
+        cmd_compare(argparse.Namespace(a=a.src, b=a.out))
     return rec
 
 
@@ -1211,6 +1249,9 @@ def main() -> None:
     f.add_argument("--wrong-first", type=float, help=f"share of rejected-guess episodes (default {S3['wrong_first']})")
     f.add_argument("--steps", type=int, default=0)
     f.add_argument("--log-every", type=int, default=250)
+    f.add_argument("--think-ks", type=int, nargs="+", help="latent thinking: thought steps sampled per batch")
+    f.add_argument("--think-eval", type=int, default=8, help="thought steps for the engine evals (with --think-ks)")
+    f.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw")
     g = sub.add_parser("grpo", help="stage 4")
     g.add_argument("src")
     g.add_argument("out")
@@ -1220,6 +1261,8 @@ def main() -> None:
     g.add_argument("--overlap", action="store_true", help="sample step t+1 on the CPU while the GPU trains step t")
     g.add_argument("--fast", action="store_true", help="bf16 forward passes, 32 KB micro-batches, GPU memory cap")
     g.add_argument("--repeat-cost", type=float, help="reward penalty per tool call identical to an earlier one")
+    g.add_argument("--think", type=int, help="thought steps in rollouts and torch passes (default: the checkpoint's)")
+    g.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw")
     c = sub.add_parser("compare", help="engine A/B of two agent checkpoints (McNemar)")
     c.add_argument("a")
     c.add_argument("b")

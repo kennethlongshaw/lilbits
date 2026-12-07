@@ -218,3 +218,42 @@ def test_patch_pool_engine_matches_torch(align):
     with torch.no_grad():  # the pooled input changes the output (the test would pass vacuously otherwise)
         nn.init.zeros_(m.pool.weight)
         assert (m(x)[0] - ref).abs().max() > 1e-3
+
+
+@pytest.mark.parametrize("align,pool", [("end", False), ("start", True)])
+def test_think_engine_matches_torch(align, pool):
+    """Latent thinking: the engine's K thought steps after the first ASSISTANT byte give torch's logits, in one call,
+    split around the marker, and in greedy decode; K = 0 is the plain model."""
+    torch.manual_seed(2)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=2, n_main=2, n_dec=2,
+                                  align=align, max_patch=8, patch_pool=pool, think=True))  # fmt: skip
+    if pool:
+        with torch.no_grad():
+            nn.init.normal_(m.pool.weight, std=0.2)
+    m.eval()
+    x = torch.tensor([list(b"\x01Which course comes first? (1, 0) (2, 1)\x05\x02True, take 0 then 1.\x05")])
+    mk = int((x[0] == 2).nonzero()[0])
+    outs = {}
+    for K in (0, 3):
+        m.think_k = K
+        with torch.no_grad():
+            ref, _ = m(x)
+        lm = fused_hnet.FusedHNet(fused_hnet.export(m, "f32"), block=16)
+        lm.set_think(K)
+        assert np.abs(lm.logits_all(x[0].numpy()) - ref[0].numpy()).max() < 1e-4
+        lm.reset()  # split right after the marker: thinking happens once, at the marker
+        a = lm.logits_all(x[0, : mk + 1].numpy()).copy()
+        b = lm.logits_all(x[0, mk + 1 :].numpy())
+        assert np.abs(np.concatenate([a, b]) - ref[0].numpy()).max() < 1e-4
+        lm.reset()  # greedy decode after the marker matches torch recomputed byte by byte
+        lm.prefill(x[0, : mk + 1].numpy())
+        got = lm.generate(6)
+        seq = x[:, : mk + 1]
+        for _ in range(6):
+            with torch.no_grad():
+                nxt = int(m(seq)[0][0, -1].argmax())
+            seq = torch.cat([seq, torch.tensor([[nxt]])], 1)
+        assert got == seq[0, mk + 1 :].tolist()
+        outs[K] = ref[0]
+    assert (outs[0][:mk] - outs[3][:mk]).abs().max() < 1e-5  # the prompt is not affected
+    assert (outs[0][mk:] - outs[3][mk:]).abs().max() > 1e-3  # the answer is

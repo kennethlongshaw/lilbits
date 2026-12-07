@@ -203,7 +203,12 @@ impl Session {
                 hm[0] as i32,
                 hm[1] as i32,
                 if b.has("pool.w") { Some(b.mat("pool", do_, do_, po, fmt)?) } else { None },
+                if b.has("think.w") { Some((b.mat("think", dm, dm, pm, fmt)?, b.ptr("think_emb")? as *const f32)) } else { None },
             ));
+            let mut m = m;
+            if b.has("hthink") {
+                m.set_think_k(b.meta("hthink")?[0] as i32);
+            }
             let nw = unsafe { hnet::hnet_work_floats(&*m, block) } as usize;
             let ns = unsafe { hnet::hnet_state_floats(&*m) } as usize;
             Ok(Session {

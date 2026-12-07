@@ -14,6 +14,11 @@
 //!
 //! Optional `pool` (SpaceHNet patch_pool): the main input at a boundary is up(rms(h + pool(mean of the previous
 //! patch's h))). The running sum and count of the current patch's h are carried after zd (zd_len floats).
+//!
+//! Optional latent thinking (SpaceHNet think): after the session's first ASSISTANT byte (2), the main stack takes
+//! `think_k` extra steps whose inputs are think(rms(z)) + think_emb on its own last output z; the ASSISTANT byte and
+//! the bytes after it read down(rms(last thought)) until the next boundary. The last main output and a done flag are
+//! carried after the pool sums. think_k is set at runtime (0 = off).
 
 use super::*;
 
@@ -29,9 +34,23 @@ pub struct HModel {
     max_patch: i32,
     /// rows 0 = none
     pool: Mat,
+    /// rows 0 = none
+    think: Mat,
+    think_emb: *const f32,
+    think_k: i32,
+}
+
+impl Mat {
+    pub(crate) fn none() -> Mat {
+        Mat { rows: 0, cols: 0, cpad: 0, fmt: 0, w: core::ptr::null(), s: core::ptr::null(), rpad: 0 }
+    }
 }
 
 impl HModel {
+    pub fn set_think_k(&mut self, k: i32) {
+        self.think_k = k.max(0);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         enc: Model,
@@ -43,6 +62,7 @@ impl HModel {
         align: i32,
         max_patch: i32,
         pool: Option<Mat>,
+        think: Option<(Mat, *const f32)>,
     ) -> Self {
         HModel {
             enc,
@@ -53,7 +73,10 @@ impl HModel {
             res,
             align,
             max_patch,
-            pool: pool.unwrap_or(Mat { rows: 0, cols: 0, cpad: 0, fmt: 0, w: core::ptr::null(), s: core::ptr::null(), rpad: 0 }),
+            pool: pool.unwrap_or(Mat::none()),
+            think: think.as_ref().map(|t| Mat { ..t.0 }).unwrap_or(Mat::none()),
+            think_emb: think.map(|t| t.1).unwrap_or(core::ptr::null()),
+            think_k: 0,
         }
     }
 }
@@ -68,6 +91,8 @@ pub struct HModelV<'a> {
     pub align: i32,
     pub max_patch: usize,
     pub pool: Option<MatV<'a>>,
+    /// (think matrix, think_emb (main d), thought steps)
+    pub think: Option<(MatV<'a>, &'a [f32], usize)>,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -101,12 +126,25 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         align: m.align,
         max_patch: m.max_patch.max(0) as usize,
         pool: if m.pool.rows > 0 { Some(unsafe { view_mat(&m.pool) }) } else { None },
+        think: if m.think.rows > 0 {
+            Some((unsafe { view_mat(&m.think) }, unsafe { core::slice::from_raw_parts(m.think_emb, m.main.d as usize) },
+                  m.think_k.max(0) as usize))
+        } else {
+            None
+        },
     }
 }
 
 /// Floats carried in `zd`: the current patch's down row (enc dpad), then with pool the running h sum (dpad) and count.
 pub fn hnet_zd_len(m: &HModelV) -> usize {
-    if m.pool.is_some() { 2 * m.enc.dp + 1 } else { m.enc.dp }
+    let mut n = m.enc.dp;
+    if m.pool.is_some() {
+        n += m.enc.dp + 1;
+    }
+    if m.think.is_some() {
+        n += m.main.dp + 1; // last main output, thought-done flag
+    }
+    n
 }
 
 pub fn hnet_state_len(m: &HModelV) -> usize {
@@ -179,12 +217,23 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (xm, w) = w.split_at_mut(bt_max * pm);
     let (rest_m, w) = w.split_at_mut(rest_len(mn, bt_max));
     let (nm, _) = w.split_at_mut(bt_max * pm);
-    let (zd_row, pacc) = r.zd.split_at_mut(po);
+    let (zd_row, rest_zd) = r.zd.split_at_mut(po);
+    let (pacc, tacc) = rest_zd.split_at_mut(if m.pool.is_some() { po + 1 } else { 0 });
     let tt = r.toks.len();
     let mut rows = Vec::with_capacity(bt_max);
     let mut t0 = 0;
     while t0 < tt {
-        let bt = (tt - t0).min(bt_max);
+        let mut bt = (tt - t0).min(bt_max);
+        // thinking: end the block at the session's first ASSISTANT byte, think, then go on
+        let mut think_now = false;
+        if let Some((_, _, k)) = m.think {
+            if k > 0 && tacc[pm] == 0.0 {
+                if let Some(j) = r.toks[t0..t0 + bt].iter().position(|&b| b == 2) {
+                    bt = j + 1;
+                    think_now = true;
+                }
+            }
+        }
         // encoder over the block
         for t in 0..bt {
             get_row(&e.emb, r.toks[t0 + t] as usize, &mut hb[t * po..(t + 1) * po]);
@@ -257,6 +306,38 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             };
             matmul(simd, &m.down, inp, zb, po, false, 1);
             r.main_steps += nb;
+            if m.think.is_some() {
+                tacc[..dm].copy_from_slice(&xm[(nb - 1) * pm..(nb - 1) * pm + dm]);
+            }
+        }
+        if think_now {
+            // K main steps on the main stack's own output; the last thought's down row goes to no[..po]
+            let (tm, emb, k) = m.think.as_ref().unwrap();
+            for _ in 0..*k {
+                rms(&tacc[..pm], &mut nm[..pm], dm, eps);
+                let inp = MatIn {
+                    x: nm,
+                    ldx: pm,
+                    t: 1,
+                    cols: dm,
+                };
+                matmul(simd, tm, inp, xm, pm, false, 1);
+                for (x, e) in xm[..dm].iter_mut().zip(emb.iter()) {
+                    *x += e;
+                }
+                stack_impl(simd, mn, xm, rest_m, bt_max, 1, sm, 1);
+                tacc[..dm].copy_from_slice(&xm[..dm]);
+            }
+            rms(&tacc[..pm], &mut nm[..pm], dm, eps);
+            let inp = MatIn {
+                x: nm,
+                ldx: pm,
+                t: 1,
+                cols: dm,
+            };
+            matmul(simd, &m.down, inp, no, po, false, 1);
+            r.main_steps += *k;
+            tacc[pm] = 1.0;
         }
         // decoder input: y = zd(patch of the byte) + res(h)
         let inp = MatIn {
@@ -271,6 +352,9 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             if next < nb && rows[next] == t {
                 zd_row[..d].copy_from_slice(&zb[next * po..next * po + d]);
                 next += 1;
+            }
+            if think_now && t == bt - 1 {
+                zd_row[..d].copy_from_slice(&no[..d]);
             }
             for (y, z) in yb[t * po..t * po + d].iter_mut().zip(&zd_row[..d]) {
                 *y += z;
@@ -316,6 +400,15 @@ pub fn hnet_forward_safe(level: Level, m: &HModelV, r: &mut HRun) {
 pub unsafe extern "C" fn hnet_work_floats(m: *const HModel, bt: i32) -> i64 {
     let mv = unsafe { view(&*m) };
     hnet_work_len(&mv, bt.max(1) as usize) as i64
+}
+
+/// Set the number of thought steps (0 = no thinking).
+///
+/// # Safety
+/// As `hnet_work_floats`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_set_think(m: *mut HModel, k: i32) {
+    unsafe { (*m).set_think_k(k) };
 }
 
 /// # Safety
