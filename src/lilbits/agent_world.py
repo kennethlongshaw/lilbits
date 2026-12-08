@@ -43,6 +43,11 @@ class Problem:
     entry: dict
 
 
+# the 14-task direct-answer benchmark: the 4 world tasks + 10 more (rg_tasks.WIDE_LEVELS), levels "wide0".."wide3"
+WIDE_TASKS = TASKS + ("spell_backward", "chain_sum", "word_sequence_reversal", "letter_counting", "word_sorting",
+                      "family_relationships", "path_star", "shortest_path", "maze", "base_conversion")  # fmt: skip
+
+
 def _make(task: str, level: int, n: int, seed: int):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -50,15 +55,16 @@ def _make(task: str, level: int, n: int, seed: int):
 
         from lilbits.rg_tasks import TASK_SETS
 
-        return rg.create_dataset(task, size=n, seed=seed, **TASK_SETS[LEVELS[level]][task])
+        name = LEVELS[level] if task in TASKS else f"wide{level}"
+        return rg.create_dataset(task, size=n, seed=seed, **TASK_SETS[name][task])
 
 
-def problems(use: str, level: int, n_per_task: int, block: int = 0) -> list[Problem]:
+def problems(use: str, level: int, n_per_task: int, block: int = 0, tasks: tuple = TASKS) -> list[Problem]:
     """n_per_task problems per task at one level. `use` picks the seed range (prose / train / test); `block` gives
     fresh disjoint batches for the same use (stage 4 draws a new block every step)."""
     out = []
-    for t_i, task in enumerate(TASKS):
-        seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block
+    for t_i, task in enumerate(tasks):
+        seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block + (100_000 * t_i if t_i >= len(TASKS) else 0)
         ds = _make(task, level, n_per_task, seed)
         for i in range(len(ds)):
             try:
@@ -70,8 +76,8 @@ def problems(use: str, level: int, n_per_task: int, block: int = 0) -> list[Prob
 
 
 @cache
-def test_set(level: int, n_per_task: int = 100) -> tuple[Problem, ...]:
-    return tuple(problems("test", level, n_per_task))
+def test_set(level: int, n_per_task: int = 100, tasks: tuple = TASKS) -> tuple[Problem, ...]:
+    return tuple(problems("test", level, n_per_task, tasks=tasks))
 
 
 # --- per-task logic ---------------------------------------------------------------------------------------------

@@ -47,6 +47,9 @@ ARCH = "hnet"
 # model sizes: "x2" doubles the 0.74M base in the main network (once per patch), so per-byte cost is unchanged
 SIZES = {"base": {}, "x2": {"d_main": 128, "n_main": 6},
          "10m": {"d_outer": 128, "d_main": 320, "n_main": 7, "heads_outer": 4, "heads_main": 5},
+         # 2x the 10m by depth (deeper beat wider at 10M on bpb and reasoning): main 14 x 320, the per-byte layers as
+         # the 10m (encoder 1 / decoder 3, which reasoned best); ~19.8M params, ~4.0 MMAC / byte
+         "20m": {"d_outer": 128, "d_main": 320, "n_main": 14, "heads_outer": 4, "heads_main": 5},
          # 2-stage at the 10m's parameter count: space patches, then a learned H-Net level over them (main 2 + 2
          # blocks at d 320 around it, inner 3 x d 288 once per ~3 patches); 10.07M params, 2.05 MMAC / byte (10m:
          # 10.32M, 2.47), torch only
@@ -311,6 +314,8 @@ def cmd_pretrain(a) -> dict:
         S1["tools_frac"] = a.tools_frac
     if getattr(a, "optim", "adamw") != "adamw":
         S1["optim"] = a.optim
+    if getattr(a, "size", "") == "20m" and S1.get("micro_bytes"):  # twice the main activations: halve the micro-batch
+        S1["micro_bytes"] = S1["micro_bytes"] // 2
     if getattr(a, "think_pretrain", None):  # latent thoughts in pretraining: the model has them from the start
         S1["think_pretrain"] = tuple(a.think_pretrain)
         cfg["think"] = True
@@ -803,7 +808,7 @@ def answer_episode(p) -> tuple[bytes, list[bool]]:
 
 @torch.no_grad()
 def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: int = 128, rows: int = 32,
-               halt: bool = False) -> dict:
+               halt: bool = False, tasks: tuple = W.TASKS) -> dict:
     """Greedy direct answers on the test problems with K thought steps (torch, recomputing the window per byte):
     accuracy per task and level. halt: K is the cap; each problem stops at the first thought whose halt head says
     stop (p > 0.5)."""
@@ -814,7 +819,7 @@ def think_eval(model, K: int, n_per_task: int = 100, levels=range(4), max_new: i
     per: dict = {}
     used: list = []
     for lv in levels:
-        probs = sorted(W.test_set(lv, n_per_task), key=lambda q: len(q.question))
+        probs = sorted(W.test_set(lv, n_per_task, tasks), key=lambda q: len(q.question))
         for i in range(0, len(probs), rows):
             ps = probs[i : i + rows]
             pre = [(W.USER + q.question + W.END + W.ASSISTANT).encode() for q in ps]
@@ -880,6 +885,7 @@ def cmd_think(a) -> dict:
     assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
     if a.no_think:  # any architecture (2-stage, Grassmann, ...): plain direct-answer SFT, the effort "off" eval only
         a.think_ks, a.efforts, a.trace = [0], ["off"], False
+    tasks = W.WIDE_TASKS if a.tasks == "wide" else W.TASKS
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"], "think_ks": tuple(a.think_ks), "bf16": True}
     if a.seed is not None:
@@ -893,7 +899,8 @@ def cmd_think(a) -> dict:
         levels = [[(*answer_episode(p), thought_words(p)) for p in W.problems("train", lv, a.n_per_task, block=1)]
                   for lv in range(3)]  # fmt: skip
     else:
-        levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1)] for lv in range(3)]
+        levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1, tasks=tasks)]
+                  for lv in range(3)]  # fmt: skip
     print(f"think SFT (from {a.src}): {sum(map(len, levels))} direct-answer episodes over L0-L2, "
           f"{'trace thoughts' if a.trace else 'thoughts ' + str(hp['think_ks'])}", flush=True)  # fmt: skip
     del rng
@@ -907,10 +914,10 @@ def cmd_think(a) -> dict:
         if a.efforts and name not in a.efforts:
             continue
         t = time.perf_counter()
-        ev[name] = think_eval(model, K, a.eval_n, halt=bool(a.trace))
+        ev[name] = think_eval(model, K, a.eval_n, halt=bool(a.trace), tasks=tasks)
         print(json.dumps({"effort": name, "K": K, "s": round(time.perf_counter() - t),
                           "thoughts_used": round(ev[name].get("_thoughts_used", K), 2),
-                          **{lv: round(sum(v for k, v in ev[name].items() if k.endswith("/" + lv)) / 4, 3)
+                          **{lv: round(sum(v for k, v in ev[name].items() if k.endswith("/" + lv)) / len(tasks), 3)
                              for lv in ("L0", "L1", "L2", "L3")}}), flush=True)  # fmt: skip
     if a.trace:
         ev["fidelity"] = thought_fidelity(model)
@@ -1382,6 +1389,7 @@ def main() -> None:
     th.add_argument("--trace", action="store_true", help="thoughts supervised to decode the worked trace + halt head")
     th.add_argument("--no-think", action="store_true", help="no thinking parts (any architecture): SFT + off eval")
     th.add_argument("--seed", type=int, help="SFT seed (batch order), default S3's")
+    th.add_argument("--tasks", choices=("world", "wide"), default="world", help="wide: the 14-task benchmark")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")

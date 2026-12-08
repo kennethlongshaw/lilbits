@@ -90,8 +90,55 @@ LOGIC3: dict[str, dict] = {
     "mini_sudoku": {"min_empty": 11, "max_empty": 12},
     "course_schedule": {**_CS, "min_num_courses": 11, "max_num_courses": 13, "max_cycle_length": 6},
 }
+# Ten more tasks with the same four-level ladder (L0 trained ... L2 trained, L3 held out): the target set's tasks
+# plus base conversion, so the world's direct-answer benchmark covers 14 tasks (graph_color and propositional_logic
+# stay out, kept for an unseen-task test).
+_W = "min_word_length", "max_word_length"
+WIDE_LEVELS: list[dict[str, dict]] = [
+    {"spell_backward": {"min_word_len": 3, "max_word_len": 6},
+     "chain_sum": {"min_terms": 2, "max_terms": 2, "min_digits": 1, "max_digits": 2, "allow_negation": False},
+     "word_sequence_reversal": {"min_words": 2, "max_words": 3},
+     "letter_counting": {"min_words": 2, "max_words": 3},
+     "word_sorting": {"min_words": 3, "max_words": 4, _W[0]: 3, _W[1]: 6},
+     "family_relationships": {"min_family_size": 3, "max_family_size": 4},
+     "path_star": {"degree": 2, "node_range": 100, "min_path_length": 2, "max_path_length": 3},
+     "shortest_path": {"min_rows": 3, "max_rows": 4, "min_cols": 3, "max_cols": 4, "p_blocked": 0.3},
+     "maze": {"min_dist": 2, "max_dist": 4, "min_grid_size": 5, "max_grid_size": 6},
+     "base_conversion": {"min_base": 2, "max_base": 10, "min_value": 0, "max_value": 100}},
+    {"spell_backward": {"min_word_len": 5, "max_word_len": 7},
+     "chain_sum": {"min_terms": 2, "max_terms": 3, "min_digits": 2, "max_digits": 2, "allow_negation": False},
+     "word_sequence_reversal": {"min_words": 3, "max_words": 4},
+     "letter_counting": {"min_words": 3, "max_words": 4},
+     "word_sorting": {"min_words": 4, "max_words": 5, _W[0]: 3, _W[1]: 6},
+     "family_relationships": {"min_family_size": 4, "max_family_size": 5},
+     "path_star": {"degree": 2, "node_range": 100, "min_path_length": 3, "max_path_length": 4},
+     "shortest_path": {"min_rows": 4, "max_rows": 4, "min_cols": 4, "max_cols": 4, "p_blocked": 0.3},
+     "maze": {"min_dist": 3, "max_dist": 5, "min_grid_size": 6, "max_grid_size": 7},
+     "base_conversion": {"min_base": 2, "max_base": 12, "min_value": 0, "max_value": 1000}},
+    {"spell_backward": {"min_word_len": 7, "max_word_len": 9},
+     "chain_sum": {"min_terms": 3, "max_terms": 3, "min_digits": 2, "max_digits": 3, "allow_negation": False},
+     "word_sequence_reversal": {"min_words": 4, "max_words": 5},
+     "letter_counting": {"min_words": 4, "max_words": 6},
+     "word_sorting": {"min_words": 5, "max_words": 6, _W[0]: 3, _W[1]: 6},
+     "family_relationships": {"min_family_size": 5, "max_family_size": 6},
+     "path_star": {"degree": 2, "node_range": 100, "min_path_length": 4, "max_path_length": 5},
+     "shortest_path": {"min_rows": 5, "max_rows": 5, "min_cols": 5, "max_cols": 5, "p_blocked": 0.3},
+     "maze": {"min_dist": 5, "max_dist": 6, "min_grid_size": 7, "max_grid_size": 8},
+     "base_conversion": {"min_base": 2, "max_base": 16, "min_value": 0, "max_value": 10000}},
+    {"spell_backward": {"min_word_len": 9, "max_word_len": 11},
+     "chain_sum": {"min_terms": 4, "max_terms": 4, "min_digits": 3, "max_digits": 3, "allow_negation": False},
+     "word_sequence_reversal": {"min_words": 6, "max_words": 7},
+     "letter_counting": {"min_words": 6, "max_words": 8},
+     "word_sorting": {"min_words": 7, "max_words": 8, _W[0]: 3, _W[1]: 6},
+     "family_relationships": {"min_family_size": 7, "max_family_size": 8},
+     "path_star": {"degree": 2, "node_range": 100, "min_path_length": 6, "max_path_length": 7},
+     "shortest_path": {"min_rows": 6, "max_rows": 6, "min_cols": 6, "max_cols": 6, "p_blocked": 0.3},
+     "maze": {"min_dist": 7, "max_dist": 8, "min_grid_size": 9, "max_grid_size": 10},
+     "base_conversion": {"min_base": 2, "max_base": 16, "min_value": 0, "max_value": 100000}},
+]  # fmt: skip
 TASK_SETS = {"easy": TASKS, "plan": PLAN, "target": TARGET, "logic": LOGIC, "logic1": LOGIC1, "logic2": LOGIC2,
-             "logic3": LOGIC3}  # fmt: skip
+             "logic3": LOGIC3, **{f"wide{i}": {**[LOGIC, LOGIC1, LOGIC2, LOGIC3][i], **lv}
+                                 for i, lv in enumerate(WIDE_LEVELS)}}  # fmt: skip
 ROW = "|"  # multi-line answers (mini_sudoku) are kept on one line, rows joined by ROW, so END can stop generation
 # The "hard" split: every task one notch past its training settings (longer words / numbers / lists, bigger graphs,
 # longer paths), to see whether a model learned the procedure or only the training sizes.
