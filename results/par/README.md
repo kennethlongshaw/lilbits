@@ -22,3 +22,19 @@ Engine (W8A8, batch 1, 2 KB prompt, 1,024 greedy bytes, best of 5, idle machine,
 More heads did not fix the scaling: both peak at 4 threads and fall off a cliff at 5. The engine does not pin its
 threads, and lockstep waits for the slowest one, so the likely cause is threads landing on E-cores / being migrated,
 not the head split. Quality: 8 heads is free (ties at L0-L2, better on unseen L3).
+
+## Thread budget, not head count (follow-up)
+
+Inside WSL every vCPU runs equally fast alone (no visible P/E split; the host scheduler places vCPUs), so threads
+cannot be pinned to P-cores from the guest. Pinning the process to 8 vCPUs with 8 main + 4 byte-layer threads made it
+far worse (8 heads: 7.8 ms/B): too many spinning threads for the cores. The cliff is the total thread count: the
+byte layers had `outer_threads = threads` (capped at 4), so main 5 + outer 4 = 9 spinning threads > 8 P-cores.
+With the byte layers on 1 thread (decode us/B):
+
+| main threads | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|
+| 5 heads | 56.9 | 52.2 | 50.7 | 49.6 | 51.8 |
+| 8 heads | 50.2 | 51.3 | 50.4 | **48.0** | 54.4 |
+
+No cliff. Best 48 us/B (20.8 KB/s), 2.2x the single thread; past 4-5 main threads the sequential per-byte encoder /
+decoder dominates. Byte-layer threads do not help decode (4 + 4 threads: 56-60 us/B).

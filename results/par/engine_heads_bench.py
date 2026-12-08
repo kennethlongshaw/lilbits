@@ -9,6 +9,7 @@ from lilbits.inference.fused_hnet import FusedHNet
 
 MODELS = {"5 heads": "runs/10m_rep/s3b.w8a8.npz", "8 heads": "runs/par/h8/s3b.w8a8.npz"}
 THREADS = [int(t) for t in sys.argv[1].split(",")] if len(sys.argv) > 1 else [1, 2, 4, 5, 8]
+OUTER = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 R = int(sys.argv[2]) if len(sys.argv) > 2 else 3
 text = open("README.md", "rb").read()[:2048]
 prompt = np.frombuffer(text, np.uint8).astype(np.int32)
@@ -18,7 +19,7 @@ res = {}
 for t in THREADS:
     for _ in range(R):
         for name, a in arrs.items():
-            m = FusedHNet(a, threads=t, outer_threads=t)
+            m = FusedHNet(a, threads=t, outer_threads=OUTER or t)
             m.reset()
             t0 = time.perf_counter(); m.prefill(prompt); tp = time.perf_counter() - t0
             t0 = time.perf_counter(); m.generate(N); tg = time.perf_counter() - t0
