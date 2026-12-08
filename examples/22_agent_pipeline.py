@@ -873,13 +873,18 @@ def cmd_think(a) -> dict:
 
     dev = ex20.device()
     ck = torch.load(a.src, weights_only=False)
-    cfg = {**ck["cfg"], "think": True}
+    cfg = {**ck["cfg"], "think": not a.no_think}
     torch.manual_seed(S3["seed"])
     model = ex20.build(cfg)
     missing, unexpected = model.load_state_dict(ck["state"], strict=False)
     assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
+    if a.no_think:  # any architecture (2-stage, Grassmann, ...): plain direct-answer SFT, the effort "off" eval only
+        a.think_ks, a.efforts, a.trace = [0], ["off"], False
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"], "think_ks": tuple(a.think_ks), "bf16": True}
+    if a.seed is not None:
+        hp["seed"] = a.seed
+        torch.manual_seed(a.seed)
     torch.cuda.set_per_process_memory_fraction(0.75)
     rng = random.Random(hp["seed"])
     if a.trace:  # thoughts = the worked trace, one word each, decodable; halt after the last; answer after them
@@ -1375,6 +1380,8 @@ def main() -> None:
     th.add_argument("--log-every", type=int, default=100)
     th.add_argument("--efforts", nargs="*", choices=list(EFFORTS), help="efforts to evaluate (default all)")
     th.add_argument("--trace", action="store_true", help="thoughts supervised to decode the worked trace + halt head")
+    th.add_argument("--no-think", action="store_true", help="no thinking parts (any architecture): SFT + off eval")
+    th.add_argument("--seed", type=int, help="SFT seed (batch order), default S3's")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
