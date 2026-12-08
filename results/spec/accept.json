@@ -1,0 +1,20 @@
+{
+ "k2": {
+  "mean_accepted": 1.87,
+  "bytes_per_pass": 2.87
+ },
+ "k4": {
+  "mean_accepted": 3.29,
+  "bytes_per_pass": 4.29
+ },
+ "k8": {
+  "mean_accepted": 4.66,
+  "bytes_per_pass": 5.66
+ },
+ "k16": {
+  "mean_accepted": 5.05,
+  "bytes_per_pass": 6.05
+ },
+ "first_new_patch_at": 2.75,
+ "accepted_beyond_first_boundary": 0.973
+}
