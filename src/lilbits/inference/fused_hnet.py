@@ -105,6 +105,8 @@ class _HModel(C.Structure):
         ("think_k", C.c_int),
         ("halt_w", C.c_void_p),
         ("halt_b", C.c_float),
+        ("threads", C.c_int),
+        ("outer_threads", C.c_int),
     ]
 
 
@@ -119,6 +121,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_state_floats.restype = C.c_long
     lib.hnet_zd_floats.argtypes = [m]
     lib.hnet_zd_floats.restype = C.c_long
+    lib.hnet_set_threads.argtypes = [m, C.c_int, C.c_int]
+    lib.hnet_set_threads.restype = None
     lib.hnet_set_think.argtypes = [m, C.c_int]
     lib.hnet_set_think.restype = None
     f32, i32 = fp(np.float32), fp(np.int32)
@@ -134,7 +138,7 @@ class FusedHNet:
     """Batch-1, one-thread inference on an exported SpaceHNet. State (GDN states, current patch row, boundary
     state) lives on the object; prefill / generate continue from it."""
 
-    def __init__(self, arrays: dict[str, np.ndarray], block: int = 64):
+    def __init__(self, arrays: dict[str, np.ndarray], block: int = 64, threads: int = 1, outer_threads: int = 1):
         self.lib = _bind_hnet(load_kernel())
         self.arr = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
         align, max_patch, fmt = (int(x) for x in self.arr["hmeta"])
@@ -188,6 +192,8 @@ class FusedHNet:
             int(self.arr["hthink"][0]) if "hthink" in self.arr else 0,
             self.arr["halt_w"].ctypes.data if "halt_w" in self.arr else None,
             float(self.arr["halt_b"][0]) if "halt_b" in self.arr else 0.0,
+            max(1, threads),
+            max(1, outer_threads),
         )
         self.block = block
         self.work = np.zeros(self.lib.hnet_work_floats(C.byref(self.m), block), np.float32)

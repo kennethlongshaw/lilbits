@@ -41,6 +41,9 @@ pub struct HModel {
     /// halt head on rms(thought) (n_think's gain folded in), null = none: stop after the first thought with logit > 0
     halt_w: *const f32,
     halt_b: f32,
+    /// threads for the main stack (and its projections); the per-byte stacks stay on 1 unless outer_threads
+    threads: i32,
+    outer_threads: i32,
 }
 
 impl Mat {
@@ -50,6 +53,11 @@ impl Mat {
 }
 
 impl HModel {
+    pub fn set_threads(&mut self, main: i32, outer: i32) {
+        self.threads = main.max(1);
+        self.outer_threads = outer.max(1);
+    }
+
     pub fn set_think_k(&mut self, k: i32) {
         self.think_k = k.max(0);
     }
@@ -83,6 +91,8 @@ impl HModel {
             think_k: 0,
             halt_w: halt.map(|h| h.0).unwrap_or(core::ptr::null()),
             halt_b: halt.map(|h| h.1).unwrap_or(0.0),
+            threads: 1,
+            outer_threads: 1,
         }
     }
 }
@@ -100,6 +110,8 @@ pub struct HModelV<'a> {
     /// (think matrix, think_emb (main d), thought steps)
     pub think: Option<(MatV<'a>, &'a [f32], usize)>,
     pub halt: Option<(&'a [f32], f32)>,
+    pub nth: usize,
+    pub nth_outer: usize,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -139,6 +151,8 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         } else {
             None
         },
+        nth: m.threads.max(1) as usize,
+        nth_outer: m.outer_threads.max(1) as usize,
         halt: if m.halt_w.is_null() {
             None
         } else {
@@ -250,7 +264,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         for t in 0..bt {
             get_row(&e.emb, r.toks[t0 + t] as usize, &mut hb[t * po..(t + 1) * po]);
         }
-        stack_impl(simd, e, hb, rest_o, bt_max, bt, se, 1);
+        stack_impl(simd, e, hb, rest_o, bt_max, bt, se, m.nth_outer);
         // main stack on the block's boundary rows
         rows.clear();
         for t in 0..bt {
@@ -287,7 +301,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                     t: nb,
                     cols: d,
                 };
-                matmul(simd, pool, inp, zb, po, false, 1);
+                matmul(simd, pool, inp, zb, po, false, m.nth);
                 for (i, &t) in rows.iter().enumerate() {
                     for (z, h) in zb[i * po..i * po + d].iter_mut().zip(&hb[t * po..t * po + d]) {
                         *z += h;
@@ -305,8 +319,8 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: nb,
                 cols: d,
             };
-            matmul(simd, &m.up, inp, xm, pm, false, 1);
-            stack_impl(simd, mn, xm, rest_m, bt_max, nb, sm, 1);
+            matmul(simd, &m.up, inp, xm, pm, false, m.nth);
+            stack_impl(simd, mn, xm, rest_m, bt_max, nb, sm, m.nth);
             for i in 0..nb {
                 rms(&xm[i * pm..(i + 1) * pm], &mut nm[i * pm..(i + 1) * pm], dm, eps);
             }
@@ -316,7 +330,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: nb,
                 cols: dm,
             };
-            matmul(simd, &m.down, inp, zb, po, false, 1);
+            matmul(simd, &m.down, inp, zb, po, false, m.nth);
             r.main_steps += nb;
             if m.think.is_some() {
                 tacc[..dm].copy_from_slice(&xm[(nb - 1) * pm..(nb - 1) * pm + dm]);
@@ -342,11 +356,11 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                     t: 1,
                     cols: dm,
                 };
-                matmul(simd, tm, inp, xm, pm, false, 1);
+                matmul(simd, tm, inp, xm, pm, false, m.nth);
                 for (x, e) in xm[..dm].iter_mut().zip(emb.iter()) {
                     *x += e;
                 }
-                stack_impl(simd, mn, xm, rest_m, bt_max, 1, sm, 1);
+                stack_impl(simd, mn, xm, rest_m, bt_max, 1, sm, m.nth);
                 tacc[..dm].copy_from_slice(&xm[..dm]);
                 used += 1;
                 if let Some((hw, hb)) = m.halt {
@@ -364,7 +378,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: 1,
                 cols: dm,
             };
-            matmul(simd, &m.down, inp, no, po, false, 1);
+            matmul(simd, &m.down, inp, no, po, false, m.nth);
             r.main_steps += used;
             tacc[pm] = 1.0 + used as f32; // > 0: thought; the count read back by the caller
         }
@@ -375,7 +389,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             t: bt,
             cols: d,
         };
-        matmul(simd, &m.res, inp, yb, po, false, 1);
+        matmul(simd, &m.res, inp, yb, po, false, m.nth_outer);
         let mut next = 0;
         for t in 0..bt {
             if next < nb && rows[next] == t {
@@ -389,7 +403,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 *y += z;
             }
         }
-        stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, 1);
+        stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, m.nth_outer);
         if r.all_logits {
             for t in 0..bt {
                 rms(&yb[t * po..(t + 1) * po], &mut no[t * po..(t + 1) * po], d, eps);
@@ -400,7 +414,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: bt,
                 cols: d,
             };
-            matmul(simd, &e.head, inp, &mut r.logits[t0 * v..], v, false, 1);
+            matmul(simd, &e.head, inp, &mut r.logits[t0 * v..], v, false, m.nth_outer);
         } else if t0 + bt == tt {
             rms(&yb[(bt - 1) * po..bt * po], &mut no[..po], d, eps);
             let inp = MatIn {
@@ -409,7 +423,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: 1,
                 cols: d,
             };
-            matmul(simd, &e.head, inp, &mut r.logits[..v], v, false, 1);
+            matmul(simd, &e.head, inp, &mut r.logits[..v], v, false, m.nth_outer);
         }
         t0 += bt;
     }
@@ -429,6 +443,15 @@ pub fn hnet_forward_safe(level: Level, m: &HModelV, r: &mut HRun) {
 pub unsafe extern "C" fn hnet_work_floats(m: *const HModel, bt: i32) -> i64 {
     let mv = unsafe { view(&*m) };
     hnet_work_len(&mv, bt.max(1) as usize) as i64
+}
+
+/// Threads for the main stack and for the per-byte stacks.
+///
+/// # Safety
+/// As `hnet_work_floats`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_set_threads(m: *mut HModel, main: i32, outer: i32) {
+    unsafe { (*m).set_threads(main, outer) };
 }
 
 /// Set the number of thought steps (0 = no thinking).
