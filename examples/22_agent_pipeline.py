@@ -717,8 +717,14 @@ def cmd_sft(a) -> dict:
 
         def ep(p):
             if rng.random() >= hp["replay_3a"]:
-                e = W.tool_episode(p, rng, repair=bool(hp.get("repair")))
-                return (*e, thought_words(p)) if trace else e
+                if not trace:
+                    return W.tool_episode(p, rng, repair=bool(hp.get("repair")))
+                # thinking: the thoughts spell the right trace, so only episodes whose first candidate is the right
+                # witness think it; near-miss-first episodes (taught for repair) get no thoughts and no halt0 target,
+                # so the answer never learns to contradict its thoughts
+                fr = rng.random() < 0.5 if hp.get("repair") else True
+                e = W.tool_episode(p, rng, repair=bool(hp.get("repair")), first_right=fr)
+                return (*e, thought_words(p) if fr else None)
             e = W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
             return (*e, []) if trace else e
 
@@ -768,6 +774,8 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     """Answer CE after len(trace) thoughts per row + each thought decoding its trace word through the byte decoder
     (fresh state, then a space) + the halt head: stop after the last trace word."""
     dev = x.device
+    nohalt0 = torch.tensor([e is None for e in extras] + [False] * n_text, device=dev)  # no thoughts, no halt0 target
+    extras = [e or [] for e in extras]
     Kv = torch.tensor([len(e) for e in extras] + [0] * n_text, device=dev)
     model.think_k = Kv
     logits, st = model(x[:, :-1])
@@ -777,7 +785,7 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     ans = (ce[:n] * mf).sum() / mf.sum()
     if n_text:
         ans = ans + ce[n:].mean()
-    h0, hm = st["halt0_logits"].float(), st["has_marker"].float()
+    h0, hm = st["halt0_logits"].float(), st["has_marker"].float() * (~nohalt0).float()
     halt0 = (F.binary_cross_entropy_with_logits(h0, (Kv == 0).float(), reduction="none") * hm).sum() / hm.sum().clamp_min(1)
     if "thoughts" not in st:  # no row thinks in this batch: only "do not think" for every prompt
         model.think_k = 0

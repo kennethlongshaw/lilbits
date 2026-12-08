@@ -523,20 +523,23 @@ def general_tool_episode(p: Problem, rng: random.Random) -> tuple[bytes, list[bo
 
 
 def tool_episode(p: Problem, rng: random.Random, p_right: float = 0.5, max_calls: int = 2,
-                 repair: bool = False) -> tuple[bytes, list[bool]]:  # fmt: skip
+                 repair: bool = False, first_right: bool | None = None) -> tuple[bytes, list[bool]]:  # fmt: skip
     """The tool protocol with no worked solution: call `check` with a candidate witness (right with p_right, else a
     near miss), read the result; `ok` -> answer in the user's format from that witness; `n broken` -> call again
     with a new candidate; out of calls -> answer from the last witness anyway. Every assistant byte is trained:
-    the format and the use of feedback are taught here, finding right witnesses is left to GRPO."""
+    the format and the use of feedback are taught here, finding right witnesses is left to GRPO. first_right fixes
+    whether the first candidate is the right witness (else drawn with p_right)."""
     _, right, _ = solution(p)
     turns = [(USER + p.question + END, False)]
     w = right
     for i in range(max_calls):
         if repair:  # first a near miss (one thing wrong) or the right witness; after "n broken: <what>" usually the
             # repair, sometimes another near miss, after which the answer is given from it anyway (the budget is 2)
-            w = right if rng.random() < (0.7 if i > 0 else p_right) else (wrong_witness(p, rng) or right)
+            ok = first_right if (i == 0 and first_right is not None) else rng.random() < (0.7 if i > 0 else p_right)
+            w = right if ok else (wrong_witness(p, rng) or right)
         else:
-            w = right if rng.random() < p_right else (wrong_witness(p, rng) or right)
+            ok = first_right if (i == 0 and first_right is not None) else rng.random() < p_right
+            w = right if ok else (wrong_witness(p, rng) or right)
         r = check(p, w)
         turns += [(ASSISTANT + CALL + "check " + w + END, True), (RESULT + r + END, False)]
         if r == "ok":
