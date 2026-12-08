@@ -112,6 +112,7 @@ class _HModel(C.Structure):
         ("threads", C.c_int),
         ("outer_threads", C.c_int),
         ("delay_start", C.c_void_p),
+        ("ranges", C.c_int),
     ]
 
 
@@ -147,7 +148,8 @@ class FusedHNet:
     """Batch-1, one-thread inference on an exported SpaceHNet. State (GDN states, current patch row, boundary
     state) lives on the object; prefill / generate continue from it."""
 
-    def __init__(self, arrays: dict[str, np.ndarray], block: int = 64, threads: int = 1, outer_threads: int = 1):
+    def __init__(self, arrays: dict[str, np.ndarray], block: int = 64, threads: int = 1, outer_threads: int = 1,
+                 ranges: int = 1):
         self.lib = _bind_hnet(load_kernel())
         self.arr = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
         align, max_patch, fmt = (int(x) for x in self.arr["hmeta"])
@@ -204,6 +206,7 @@ class FusedHNet:
             max(1, threads),
             max(1, outer_threads),
             None,
+            max(1, ranges),
         )
         if "delay_start" in self.arr:
             self.lib.hnet_set_delay(C.byref(self.m), self.arr["delay_start"].ctypes.data)

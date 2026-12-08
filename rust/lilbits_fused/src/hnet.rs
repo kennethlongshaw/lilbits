@@ -46,6 +46,8 @@ pub struct HModel {
     outer_threads: i32,
     /// main_delay 1: bytes of patch p read the main output of patch p - 1 (delay_start before the first); null = 0
     delay_start: *const f32,
+    /// prefill: split each block's rows into this many ranges, one thread each (`stack_ranges`); <= 1 = off
+    ranges: i32,
 }
 
 impl Mat {
@@ -62,6 +64,10 @@ impl HModel {
     pub fn set_threads(&mut self, main: i32, outer: i32) {
         self.threads = main.max(1);
         self.outer_threads = outer.max(1);
+    }
+
+    pub fn set_ranges(&mut self, n: i32) {
+        self.ranges = n.max(1);
     }
 
     pub fn set_think_k(&mut self, k: i32) {
@@ -100,6 +106,7 @@ impl HModel {
             threads: 1,
             outer_threads: 1,
             delay_start: core::ptr::null(),
+            ranges: 1,
         }
     }
 }
@@ -120,6 +127,7 @@ pub struct HModelV<'a> {
     pub nth: usize,
     pub nth_outer: usize,
     pub delay_start: Option<&'a [f32]>,
+    pub nr: usize,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -166,6 +174,7 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
             Some(unsafe { core::slice::from_raw_parts(m.delay_start, m.enc.d as usize) })
         },
         nth_outer: (m.outer_threads.max(1) as usize).min(m.enc.h.max(1) as usize),
+        nr: m.ranges.max(1) as usize,
         halt: if m.halt_w.is_null() {
             None
         } else {
@@ -243,6 +252,12 @@ pub struct HRun<'a> {
     pub main_steps: usize,
 }
 
+/// Ranges for a range-parallel stack over `rows` rows: at least 16 rows per range, None = use stack_impl.
+fn ranges_for(m: &HModelV, rows: usize) -> Option<usize> {
+    let nr = m.nr.min(rows / 16);
+    (nr > 1).then_some(nr)
+}
+
 #[inline(always)]
 fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (e, mn, dc) = (&m.enc, &m.main, &m.dec);
@@ -284,7 +299,11 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         for t in 0..bt {
             get_row(&e.emb, r.toks[t0 + t] as usize, &mut hb[t * po..(t + 1) * po]);
         }
-        stack_impl(simd, e, hb, rest_o, bt_max, bt, se, nto);
+        if let Some(nr) = ranges_for(m, bt) {
+            stack_ranges(simd, e, &mut hb[..bt * po], bt, se, nr);
+        } else {
+            stack_impl(simd, e, hb, rest_o, bt_max, bt, se, nto);
+        }
         // main stack on the block's boundary rows
         rows.clear();
         for t in 0..bt {
@@ -342,6 +361,8 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             matmul(simd, &m.up, inp, xm, pm, false, m.nth);
             if nb == 1 && m.nth > 1 {
                 stack_step_lockstep(simd, mn, &mut xm[..pm], sm, m.nth); // one pool hand-off for the stack
+            } else if let Some(nr) = ranges_for(m, nb) {
+                stack_ranges(simd, mn, &mut xm[..nb * pm], nb, sm, nr);
             } else {
                 stack_impl(simd, mn, xm, rest_m, bt_max, nb, sm, m.nth);
             }
@@ -442,7 +463,11 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             dacc[..d].copy_from_slice(&zb[(nb - 1) * po..(nb - 1) * po + d]);
             dacc[po] = 1.0;
         }
-        stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, nto);
+        if let Some(nr) = ranges_for(m, bt) {
+            stack_ranges(simd, dc, &mut yb[..bt * po], bt, sd, nr);
+        } else {
+            stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, nto);
+        }
         if r.all_logits {
             for t in 0..bt {
                 rms(&yb[t * po..(t + 1) * po], &mut no[t * po..(t + 1) * po], d, eps);
@@ -509,6 +534,15 @@ pub unsafe extern "C" fn hnet_set_threads(m: *mut HModel, main: i32, outer: i32)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hnet_set_think(m: *mut HModel, k: i32) {
     unsafe { (*m).set_think_k(k) };
+}
+
+/// Prefill ranges (one thread each, `stack_ranges`); <= 1 = off.
+///
+/// # Safety
+/// As `hnet_work_floats`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_set_ranges(m: *mut HModel, n: i32) {
+    unsafe { (*m).set_ranges(n) };
 }
 
 /// # Safety

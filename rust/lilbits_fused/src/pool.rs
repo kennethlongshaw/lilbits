@@ -161,10 +161,6 @@ pub struct PoolN {
 }
 
 impl PoolN {
-    pub fn threads(&self) -> usize {
-        self.n
-    }
-
     /// Run job(tid) for every tid in 0..n (tid 0 on the calling thread); returns when all have finished.
     pub fn run(&self, job: &(dyn Fn(usize) + Sync)) {
         let n = self.n;

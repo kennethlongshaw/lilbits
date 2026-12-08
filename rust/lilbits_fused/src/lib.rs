@@ -836,6 +836,335 @@ fn stack_impl<S: Simd>(
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Range-parallel prefill
+// ---------------------------------------------------------------------------------------------------------------
+//
+// The GDN update is affine in the state: S_t = M_t S_{t-1} + N_t with M_t = decay_t (I - beta_t k_t k_t^T)
+// (S is dk x dv, k-major). So a range that starts from an unknown state S0 has S_t = A_t S0 + B_t, where B_t is the
+// range run from a zero state and A_t = M_t A_{t-1} (dk x dk). The pre-norm output o_t = S_t^T q_t is then
+// B_t^T q_t + S0^T c_t with c_t = A_t^T q_t. Everything else in a layer is per token (the short conv only looks
+// ck - 1 inputs back, and those inputs are known once the previous layer is done). Per layer: every range runs its
+// rows from a zero state (the first range from the true state) recording c_t and A_end; the start states are chained
+// on one thread (a few dk^3 products per range); then every range corrects its outputs and finishes the layer.
+// Exact up to float rounding.
+
+/// One GDN head, one token, pre-norm: o = S_new^T q (q, k L2-normalized in place, q scaled by qs). With `a` (dk x dk,
+/// row-major) also tracks A <- M A and writes c = A^T q.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn head_raw(
+    qh: &mut [f32],
+    kh: &mut [f32],
+    vh: &[f32],
+    (a, b): (f32, f32),
+    (neg_a, dt_bias): (f32, f32),
+    oh: &mut [f32],
+    sh: &mut [f32],
+    track: Option<(&mut [f32], &mut [f32])>,
+    scratch: &mut [f32],
+    qs: f32,
+) {
+    let dh = qh.len();
+    let (u, rest) = scratch.split_at_mut(dh);
+    let (wv, _) = rest.split_at_mut(dh);
+    l2n(qh, qs);
+    l2n(kh, 1.0);
+    let beta = 1.0 / (1.0 + (-b).exp());
+    let decay = (neg_a * softplus(a + dt_bias)).exp();
+    u.fill(0.0);
+    wv.fill(0.0);
+    let mut kq = 0f32;
+    for (i, row) in sh.chunks_exact(dh).enumerate() {
+        let (ki, qi) = (kh[i], qh[i]);
+        kq += ki * qi;
+        for ((uj, wj), &sj) in u.iter_mut().zip(wv.iter_mut()).zip(row) {
+            *uj += sj * ki;
+            *wj += sj * qi;
+        }
+    }
+    for j in 0..dh {
+        u[j] = (vh[j] - decay * u[j]) * beta;
+        oh[j] = decay * wv[j] + kq * u[j];
+    }
+    for (i, row) in sh.chunks_exact_mut(dh).enumerate() {
+        let ki = kh[i];
+        for (sj, &uj) in row.iter_mut().zip(u.iter()) {
+            *sj = decay * *sj + ki * uj;
+        }
+    }
+    if let Some((am, c)) = track {
+        // r = A^T k; A <- decay (A - beta k r^T); c = A^T q
+        u.fill(0.0);
+        for (i, row) in am.chunks_exact(dh).enumerate() {
+            let ki = kh[i];
+            for (rj, &aj) in u.iter_mut().zip(row) {
+                *rj += aj * ki;
+            }
+        }
+        c.fill(0.0);
+        for (i, row) in am.chunks_exact_mut(dh).enumerate() {
+            let (bk, qi) = (beta * kh[i], qh[i]);
+            for ((aj, &rj), cj) in row.iter_mut().zip(u.iter()).zip(c.iter_mut()) {
+                *aj = decay * (*aj - bk * rj);
+                *cj += *aj * qi;
+            }
+        }
+    }
+}
+
+/// y = x a + b (all dh x dh row-major, per head); used to chain range start states: S_start(r) = A_end(r-1) S + B.
+fn affine_heads(a: &[f32], s: &[f32], b: &[f32], y: &mut [f32], dh: usize) {
+    for ((ah, sh), (bh, yh)) in a
+        .chunks_exact(dh * dh)
+        .zip(s.chunks_exact(dh * dh))
+        .zip(b.chunks_exact(dh * dh).zip(y.chunks_exact_mut(dh * dh)))
+    {
+        yh.copy_from_slice(bh);
+        for i in 0..dh {
+            for m in 0..dh {
+                let aim = ah[i * dh + m];
+                if aim != 0.0 {
+                    let (yr, sr) = (&mut yh[i * dh..(i + 1) * dh], &sh[m * dh..(m + 1) * dh]);
+                    yr.iter_mut().zip(sr).for_each(|(y, s)| *y += aim * s);
+                }
+            }
+        }
+    }
+}
+
+/// `stack_impl` over bt rows of xb (stride dp) split into nr contiguous ranges, one per thread (matmuls single-threaded
+/// inside a range). Same result as stack_impl on the same rows, up to float rounding.
+#[allow(clippy::too_many_arguments)]
+fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: &mut [f32], nr: usize) {
+    let (d, dp, h, dh, hid, hp) = (m.d, m.dp, m.h, m.dh, m.hid, m.hp);
+    let rin = 4 * d + 2 * h;
+    let nr = nr.max(1).min(bt.max(1));
+    let qs = 1.0 / (dh as f32).sqrt();
+    let hs = h * dh * dh;
+    let (gdn_state, conv_hist) = state.split_at_mut(m.layers.len() * hs);
+    let nh = (m.ck - 1) * 3 * d;
+    thread_local! {
+        static ARENA: core::cell::RefCell<Vec<f32>> = const { core::cell::RefCell::new(Vec::new()) };
+    }
+    let sizes = [bt * dp, bt * rin, bt * dp, bt * 2 * hp, bt * hp, bt * h * dh, nr * nh.max(1), nr * hs, nr * hs, nr * hs];
+    let total: usize = sizes.iter().sum();
+    let mut arena = ARENA.with(|a| core::mem::take(&mut *a.borrow_mut()));
+    if arena.len() < total {
+        arena.resize(total, 0.0);
+    }
+    // every buffer is fully written before it is read (ob's padding columns are zeroed in step 5)
+    let (nb, rest) = arena.split_at_mut(sizes[0]);
+    let (pb, rest) = rest.split_at_mut(sizes[1]);
+    let (ob, rest) = rest.split_at_mut(sizes[2]);
+    let (ub, rest) = rest.split_at_mut(sizes[3]);
+    let (mb, rest) = rest.split_at_mut(sizes[4]);
+    let (cb, rest) = rest.split_at_mut(sizes[5]); // c_t per token and head
+    let (hists, rest) = rest.split_at_mut(sizes[6]);
+    let (aend, rest) = rest.split_at_mut(sizes[7]);
+    let (bend, rest) = rest.split_at_mut(sizes[8]);
+    let (sstart, _) = rest.split_at_mut(sizes[9]);
+    let (xp, np_, pp, op, up, mp, cp) = (
+        SyncPtr(xb.as_mut_ptr()),
+        SyncPtr(nb.as_mut_ptr()),
+        SyncPtr(pb.as_mut_ptr()),
+        SyncPtr(ob.as_mut_ptr()),
+        SyncPtr(ub.as_mut_ptr()),
+        SyncPtr(mb.as_mut_ptr()),
+        SyncPtr(cb.as_mut_ptr()),
+    );
+    let (hp_, ap, bp, ssp) = (
+        SyncPtr(hists.as_mut_ptr()),
+        SyncPtr(aend.as_mut_ptr()),
+        SyncPtr(bend.as_mut_ptr()),
+        SyncPtr(sstart.as_mut_ptr()),
+    );
+    let pool = pool::get(nr);
+    // Safety (every unsafe slice below): thread tid only writes rows [r0, r1) of the row buffers and its own range's
+    // entries of hists / aend / bend; shared reads are of data written before the current `run` started.
+    let rows = |p: SyncPtr<f32>, ld: usize, r0: usize, r1: usize| unsafe {
+        core::slice::from_raw_parts_mut(p.get().add(r0 * ld), (r1 - r0) * ld)
+    };
+    for (l, ly) in m.layers.iter().enumerate() {
+        let sl = &mut gdn_state[l * hs..(l + 1) * hs];
+        let slp = SyncPtr(sl.as_mut_ptr());
+        // 1. norm + input projection
+        pool.run(&|tid| {
+            let (r0, r1) = split(bt, nr, tid);
+            if r0 == r1 {
+                return;
+            }
+            simd.vectorize(
+                #[inline(always)]
+                || {
+                    let (x, n, p) = (rows(xp, dp, r0, r1), rows(np_, dp, r0, r1), rows(pp, rin, r0, r1));
+                    for t in 0..r1 - r0 {
+                        rms(&x[t * dp..(t + 1) * dp], &mut n[t * dp..(t + 1) * dp], d, m.eps);
+                    }
+                    let inp = MatIn { x: n, ldx: dp, t: r1 - r0, cols: d };
+                    matmul(simd, &ly.inp, inp, p, rin, false, 1);
+                },
+            )
+        });
+        // 2. conv histories: the ck - 1 raw qkv rows before each range (the carried history before row 0)
+        if m.ck > 1 {
+            let hl = &mut conv_hist[l * nh..(l + 1) * nh];
+            let k = m.ck - 1;
+            let n3 = 3 * d;
+            let raw = |t: isize, out: &mut [f32]| {
+                // raw qkv input of row t (t < 0: from the carried history, oldest first)
+                if t >= 0 {
+                    out.copy_from_slice(&pb[t as usize * rin..t as usize * rin + n3]);
+                } else {
+                    let j = (k as isize + t) as usize;
+                    out.copy_from_slice(&hl[j * n3..(j + 1) * n3]);
+                }
+            };
+            for r in 0..nr {
+                let (r0, _) = split(bt, nr, r);
+                let hr = &mut hists[r * nh..(r + 1) * nh];
+                for j in 0..k {
+                    raw(r0 as isize - k as isize + j as isize, &mut hr[j * n3..(j + 1) * n3]);
+                }
+            }
+            let mut nhl = vec![0f32; nh];
+            for j in 0..k {
+                raw(bt as isize - k as isize + j as isize, &mut nhl[j * n3..(j + 1) * n3]);
+            }
+            hl.copy_from_slice(&nhl);
+        }
+        // 3. conv, silu, recurrence from the range's start (true state for range 0, zero + tracking otherwise)
+        pool.run(&|tid| {
+            let (r0, r1) = split(bt, nr, tid);
+            if r0 == r1 {
+                return;
+            }
+            simd.vectorize(
+                #[inline(always)]
+                || {
+                    let (p, o, c) = (rows(pp, rin, r0, r1), rows(op, dp, r0, r1), rows(cp, h * dh, r0, r1));
+                    if m.ck > 1 {
+                        let hr = unsafe { core::slice::from_raw_parts_mut(hp_.get().add(tid * nh), nh) };
+                        conv_qkv(simd, p, rin, r1 - r0, 3 * d, ly.conv, m.ck, hr);
+                    }
+                    for t in 0..r1 - r0 {
+                        silu_inplace(simd, &mut p[t * rin..t * rin + 3 * d]);
+                    }
+                    let (st, am) = unsafe {
+                        (
+                            core::slice::from_raw_parts_mut(
+                                if tid == 0 { slp.get() } else { bp.get().add(tid * hs) },
+                                hs,
+                            ),
+                            core::slice::from_raw_parts_mut(ap.get().add(tid * hs), hs),
+                        )
+                    };
+                    if tid > 0 {
+                        st.fill(0.0);
+                        am.fill(0.0);
+                        for hh in 0..h {
+                            for i in 0..dh {
+                                am[hh * dh * dh + i * dh + i] = 1.0;
+                            }
+                        }
+                    }
+                    let mut scratch = vec![0f32; 2 * dh];
+                    for t in 0..r1 - r0 {
+                        let row = &mut p[t * rin..(t + 1) * rin];
+                        let (qkv, rest) = row.split_at_mut(3 * d);
+                        let ab = &rest[d..];
+                        let (q, kv) = qkv.split_at_mut(d);
+                        let (k, vv) = kv.split_at_mut(d);
+                        for hh in 0..h {
+                            let s = hh * dh..(hh + 1) * dh;
+                            let track = if tid > 0 {
+                                Some((
+                                    &mut am[hh * dh * dh..(hh + 1) * dh * dh],
+                                    &mut c[t * h * dh + hh * dh..t * h * dh + (hh + 1) * dh],
+                                ))
+                            } else {
+                                None
+                            };
+                            head_raw(
+                                &mut q[s.clone()],
+                                &mut k[s.clone()],
+                                &vv[s.clone()],
+                                (ab[hh], ab[h + hh]),
+                                (ly.neg_a[hh], ly.dt_bias[hh]),
+                                &mut o[t * dp + hh * dh..t * dp + (hh + 1) * dh],
+                                &mut st[hh * dh * dh..(hh + 1) * dh * dh],
+                                track,
+                                &mut scratch,
+                                qs,
+                            );
+                        }
+                    }
+                },
+            )
+        });
+        // 4. chain the start states; the layer's final state
+        if nr > 1 {
+            sstart[hs..2 * hs].copy_from_slice(sl); // range 0 ran from the true state: its end state is exact
+            for r in 2..nr {
+                let (prev, cur) = sstart.split_at_mut(r * hs);
+                affine_heads(&aend[(r - 1) * hs..r * hs], &prev[(r - 1) * hs..], &bend[(r - 1) * hs..r * hs], &mut cur[..hs], dh);
+            }
+            let mut fin = vec![0f32; hs];
+            affine_heads(&aend[(nr - 1) * hs..nr * hs], &sstart[(nr - 1) * hs..nr * hs], &bend[(nr - 1) * hs..nr * hs], &mut fin, dh);
+            sl.copy_from_slice(&fin);
+        }
+        // 5. correct the outputs (o += S0^T c), norm and gate, then the rest of the layer
+        pool.run(&|tid| {
+            let (r0, r1) = split(bt, nr, tid);
+            if r0 == r1 {
+                return;
+            }
+            simd.vectorize(
+                #[inline(always)]
+                || {
+                    let (x, n, p, o) = (rows(xp, dp, r0, r1), rows(np_, dp, r0, r1), rows(pp, rin, r0, r1), rows(op, dp, r0, r1));
+                    let (u, mm, c) = (rows(up, 2 * hp, r0, r1), rows(mp, hp, r0, r1), rows(cp, h * dh, r0, r1));
+                    let s0 = unsafe { core::slice::from_raw_parts(ssp.get().add(tid * hs), hs) };
+                    let mut gbuf = vec![0f32; dh];
+                    for t in 0..r1 - r0 {
+                        for hh in 0..h {
+                            let oh = &mut o[t * dp + hh * dh..t * dp + (hh + 1) * dh];
+                            if tid > 0 {
+                                let ch = &c[t * h * dh + hh * dh..t * h * dh + (hh + 1) * dh];
+                                let sh = &s0[hh * dh * dh..(hh + 1) * dh * dh];
+                                for (mi, &cm) in ch.iter().enumerate() {
+                                    let sr = &sh[mi * dh..(mi + 1) * dh];
+                                    oh.iter_mut().zip(sr).for_each(|(y, s)| *y += cm * s);
+                                }
+                            }
+                            rms_inplace(oh, m.eps);
+                            gbuf.copy_from_slice(oh);
+                            let gt = &p[t * rin + 3 * d + hh * dh..t * rin + 3 * d + (hh + 1) * dh];
+                            silu_mul(simd, oh, gt, &gbuf);
+                        }
+                        o[t * dp + d..(t + 1) * dp].fill(0.0);
+                    }
+                    let nt = r1 - r0;
+                    matmul(simd, &ly.o, MatIn { x: o, ldx: dp, t: nt, cols: d }, x, dp, true, 1);
+                    for t in 0..nt {
+                        rms(&x[t * dp..(t + 1) * dp], &mut n[t * dp..(t + 1) * dp], d, m.eps);
+                    }
+                    matmul(simd, &ly.up, MatIn { x: n, ldx: dp, t: nt, cols: d }, u, 2 * hp, false, 1);
+                    for t in 0..nt {
+                        let uu = &u[t * 2 * hp..(t + 1) * 2 * hp];
+                        let mh = &mut mm[t * hp..(t + 1) * hp];
+                        silu_mul(simd, &mut mh[..hid], &uu[..hid], &uu[hid..2 * hid]);
+                        mh[hid..].fill(0.0);
+                    }
+                    matmul(simd, &ly.down, MatIn { x: mm, ldx: hp, t: nt, cols: hid }, x, dp, true, 1);
+                },
+            )
+        });
+    }
+    ARENA.with(|a| *a.borrow_mut() = arena);
+}
+
 #[inline(always)]
 fn forward_impl<S: Simd>(simd: S, m: &ModelV, r: Run) {
     let (d, dp, v) = (m.d, m.dp, m.vocab);

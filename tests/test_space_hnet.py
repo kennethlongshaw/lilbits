@@ -346,3 +346,24 @@ def test_threaded_engine_matches_single_thread(delay):
             lm.reset(); lm.prefill(x[:40])
             assert lm.generate_pipelined(50) == want
         one.reset()
+
+
+def test_range_parallel_prefill_matches_sequential():
+    """Range-parallel prefill (each block split into ranges run from a zero state, then corrected through the
+    affine GDN state map) gives the sequential logits and final state, and the same greedy bytes after it."""
+    torch.manual_seed(7)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=3, n_dec=2,
+                                  align="start", max_patch=8, conv_size=4))  # fmt: skip
+    arr = fused_hnet.export(m.eval(), "f32")
+    x = np.concatenate([toks()[0].numpy()] * 8)  # enough rows for >= 16 per range in every stack
+    one = fused_hnet.FusedHNet(arr, block=len(x))
+    want = one.logits_all(x)
+    for nr in (2, 3, 4):
+        lm = fused_hnet.FusedHNet(arr, block=len(x), ranges=nr)
+        got = lm.logits_all(x)
+        assert np.abs(got - want).max() < 1e-3, nr
+        assert np.abs(lm.S - one.S).max() < 1e-3, nr
+        lm.reset(); one.reset()
+        lm.prefill(x); one.prefill(x)
+        assert lm.generate(30) == one.generate(30), nr
+        one.reset(); one.logits_all(x)

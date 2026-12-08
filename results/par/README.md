@@ -60,3 +60,26 @@ Note on the decode numbers above: the SFT checkpoints decode into puzzle-like di
 prompt (~5 bytes per main step), decode us/B at 1 / 4 / 6 / 8 threads: 5 heads 62.9 / 44.5 / 41.6 / 45.2, 8 heads
 59.2 / 39.5 / **38.8** / 39.1 (25.8 KB/s); prefill 26 -> 13 us/B. Same peak as before the fix (~25 KB/s at 4 threads),
 now holding at 6-8 threads instead of collapsing.
+
+## Range-parallel prefill (`FusedHNet(..., ranges=n)`, `stack_ranges` in lib.rs)
+
+Each prefill block's rows are split into n ranges, one thread each. The GDN update is affine in the state
+(S_t = decay_t (I - beta_t k_t k_t^T) S_{t-1} + beta_t k_t v_t^T), so a range runs from a zero state while tracking
+A_t (dk x dk) and c_t = A_t^T q_t; the start states are chained on one thread and each range adds S0^T c_t to its
+pre-norm outputs. Layer by layer, so the next layer sees exact inputs; the short conv reads the previous range's raw
+rows. Exact in f32 (max logit difference 4e-5 vs sequential, test_range_parallel_prefill_matches_sequential). With
+W8A8 the ~1e-5 reordering differences sometimes flip an int8 activation rounding: 16 KB WikiText bpb 1.3670 vs 1.3664.
+
+8-head pretrained model, 32 KB WikiText slice, KB/s (best of 3, idle machine):
+
+| prompt | heads split, 8 threads (block 256) | ranges 4 | ranges 6 | ranges 8 (block 4096) |
+|---|---|---|---|---|
+| 2 KB | 79 | 63 | 95 | 90 |
+| 8 KB | 83 | 64 | 76 | 104 |
+| 32 KB | 77 | 60 | 72 | 92 |
+
+Only +15-25%. Single thread is 42-43 KB/s, ranges 2 is 38 KB/s: a tracking range costs ~2.3x a sequential one. So
+the GDN recurrence (scalar head_step, dk^2 per head per byte) is ~40% of single-thread prefill, not the ~5% assumed,
+and tracking A triples it. The machine itself scales: 8 independent single-thread prefills run at 37 KB/s each
+(296 KB/s total). Next lever: a chunked (WY / UT) recurrence that turns the per-byte dk^2 updates into small matmuls;
+it speeds up the sequential path and makes the range correction cheap.
