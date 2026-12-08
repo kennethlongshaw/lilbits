@@ -85,6 +85,10 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
             out["halt_w"] = (sd["halt.weight"][0] * sd["n_think.weight"]).astype(np.float32)
             out["halt_b"] = sd["halt.bias"].astype(np.float32).reshape(1)
         out["hthink"] = np.array([int(getattr(model, "think_k", 0))], np.int64)
+    if getattr(c, "main_delay", 0):  # bytes of patch p read patch p - 1's main output
+        if c.main_delay != 1:
+            raise ValueError("the engine runs main_delay 0 or 1")
+        out["delay_start"] = sd["delay_start"].astype(np.float32)
     out["hmeta"] = np.array([ALIGN[c.align], c.max_patch, FMT[fmt]], np.int64)
     return out
 
@@ -107,6 +111,7 @@ class _HModel(C.Structure):
         ("halt_b", C.c_float),
         ("threads", C.c_int),
         ("outer_threads", C.c_int),
+        ("delay_start", C.c_void_p),
     ]
 
 
@@ -121,6 +126,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_state_floats.restype = C.c_long
     lib.hnet_zd_floats.argtypes = [m]
     lib.hnet_zd_floats.restype = C.c_long
+    lib.hnet_set_delay.argtypes = [m, C.c_void_p]
+    lib.hnet_set_delay.restype = None
     lib.hnet_set_threads.argtypes = [m, C.c_int, C.c_int]
     lib.hnet_set_threads.restype = None
     lib.hnet_set_think.argtypes = [m, C.c_int]
@@ -130,6 +137,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_forward.restype = C.c_long
     lib.hnet_generate.argtypes = [m, C.c_int, C.c_int, f32, f32, i32, f32, f32, i32]
     lib.hnet_generate.restype = C.c_long
+    lib.hnet_generate_pipelined.argtypes = [m, C.c_int, C.c_int, f32, f32, i32, f32, i32]
+    lib.hnet_generate_pipelined.restype = C.c_long
     lib._hnet_bound = True
     return lib
 
@@ -194,7 +203,10 @@ class FusedHNet:
             float(self.arr["halt_b"][0]) if "halt_b" in self.arr else 0.0,
             max(1, threads),
             max(1, outer_threads),
+            None,
         )
+        if "delay_start" in self.arr:
+            self.lib.hnet_set_delay(C.byref(self.m), self.arr["delay_start"].ctypes.data)
         self.block = block
         self.work = np.zeros(self.lib.hnet_work_floats(C.byref(self.m), block), np.float32)
         self.S = np.zeros(self.lib.hnet_state_floats(C.byref(self.m)), np.float32)
@@ -202,6 +214,18 @@ class FusedHNet:
         self.bst = np.array([-1, -1, 0], np.int32)
         self.logits = np.zeros(256, np.float32)
         self.main_steps = 0
+
+    def generate_pipelined(self, n: int) -> list[int]:
+        """`generate` for a main_delay 1 model, with the main stack on its own thread one patch behind."""
+        first = int(self.logits.argmax())
+        if n <= 1:
+            return [first][:n]
+        out = np.zeros(n - 1, np.int32)
+        steps = self.lib.hnet_generate_pipelined(C.byref(self.m), first, n - 1, self.S, self.zd, self.bst, self.logits, out)
+        if steps < 0:
+            raise ValueError("pipelined decode needs a main_delay 1 model")
+        self.main_steps += steps
+        return [first, *out.tolist()]
 
     def set_think(self, k: int) -> None:
         """Thought steps after the session's first ASSISTANT byte (0 = off); applies until the session has thought."""

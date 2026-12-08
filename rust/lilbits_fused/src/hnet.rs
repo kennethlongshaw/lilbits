@@ -44,6 +44,8 @@ pub struct HModel {
     /// threads for the main stack (and its projections); the per-byte stacks stay on 1 unless outer_threads
     threads: i32,
     outer_threads: i32,
+    /// main_delay 1: bytes of patch p read the main output of patch p - 1 (delay_start before the first); null = 0
+    delay_start: *const f32,
 }
 
 impl Mat {
@@ -53,6 +55,10 @@ impl Mat {
 }
 
 impl HModel {
+    pub fn set_delay_start(&mut self, start: *const f32) {
+        self.delay_start = start;
+    }
+
     pub fn set_threads(&mut self, main: i32, outer: i32) {
         self.threads = main.max(1);
         self.outer_threads = outer.max(1);
@@ -93,6 +99,7 @@ impl HModel {
             halt_b: halt.map(|h| h.1).unwrap_or(0.0),
             threads: 1,
             outer_threads: 1,
+            delay_start: core::ptr::null(),
         }
     }
 }
@@ -112,6 +119,7 @@ pub struct HModelV<'a> {
     pub halt: Option<(&'a [f32], f32)>,
     pub nth: usize,
     pub nth_outer: usize,
+    pub delay_start: Option<&'a [f32]>,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -152,6 +160,11 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
             None
         },
         nth: m.threads.max(1) as usize,
+        delay_start: if m.delay_start.is_null() {
+            None
+        } else {
+            Some(unsafe { core::slice::from_raw_parts(m.delay_start, m.enc.d as usize) })
+        },
         nth_outer: m.outer_threads.max(1) as usize,
         halt: if m.halt_w.is_null() {
             None
@@ -169,6 +182,9 @@ pub fn hnet_zd_len(m: &HModelV) -> usize {
     }
     if m.think.is_some() {
         n += m.main.dp + 1; // last main output, thought-done flag
+    }
+    if m.delay_start.is_some() {
+        n += m.enc.dp + 1; // the latest patch's main output, waiting for the next patch; has-one flag
     }
     n
 }
@@ -244,7 +260,8 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (rest_m, w) = w.split_at_mut(rest_len(mn, bt_max));
     let (nm, _) = w.split_at_mut(bt_max * pm);
     let (zd_row, rest_zd) = r.zd.split_at_mut(po);
-    let (pacc, tacc) = rest_zd.split_at_mut(if m.pool.is_some() { po + 1 } else { 0 });
+    let (pacc, rest_zd) = rest_zd.split_at_mut(if m.pool.is_some() { po + 1 } else { 0 });
+    let (tacc, dacc) = rest_zd.split_at_mut(if m.think.is_some() { pm + 1 } else { 0 });
     let tt = r.toks.len();
     let mut rows = Vec::with_capacity(bt_max);
     let mut t0 = 0;
@@ -393,7 +410,18 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         let mut next = 0;
         for t in 0..bt {
             if next < nb && rows[next] == t {
-                zd_row[..d].copy_from_slice(&zb[next * po..next * po + d]);
+                if let Some(start) = m.delay_start {
+                    // delayed: this patch reads the previous patch's main output (the start vector before any)
+                    if next > 0 {
+                        zd_row[..d].copy_from_slice(&zb[(next - 1) * po..(next - 1) * po + d]);
+                    } else if dacc[po] > 0.0 {
+                        zd_row[..d].copy_from_slice(&dacc[..d]);
+                    } else {
+                        zd_row[..d].copy_from_slice(start);
+                    }
+                } else {
+                    zd_row[..d].copy_from_slice(&zb[next * po..next * po + d]);
+                }
                 next += 1;
             }
             if think_now && t == bt - 1 {
@@ -402,6 +430,10 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             for (y, z) in yb[t * po..t * po + d].iter_mut().zip(&zd_row[..d]) {
                 *y += z;
             }
+        }
+        if m.delay_start.is_some() && nb > 0 {
+            dacc[..d].copy_from_slice(&zb[(nb - 1) * po..(nb - 1) * po + d]);
+            dacc[po] = 1.0;
         }
         stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, m.nth_outer);
         if r.all_logits {
@@ -443,6 +475,15 @@ pub fn hnet_forward_safe(level: Level, m: &HModelV, r: &mut HRun) {
 pub unsafe extern "C" fn hnet_work_floats(m: *const HModel, bt: i32) -> i64 {
     let mv = unsafe { view(&*m) };
     hnet_work_len(&mv, bt.max(1) as usize) as i64
+}
+
+/// main_delay 1: set the start vector (enc d floats; null = no delay).
+///
+/// # Safety
+/// As `hnet_work_floats`; start must outlive the model.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_set_delay(m: *mut HModel, start: *const f32) {
+    unsafe { (*m).set_delay_start(start) };
 }
 
 /// Threads for the main stack and for the per-byte stacks.
@@ -574,5 +615,205 @@ pub unsafe extern "C" fn hnet_generate(
         *o = best as i32;
         tok[0] = best as i32;
     }
+    steps as i64
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pipelined greedy decode for main_delay 1: the main stack runs on its own thread (and pool) one patch behind, while
+// this thread runs the per-byte encoder, decoder and head. Bytes of patch p read patch p - 1's main output, which
+// the main thread computed while patch p - 1's bytes were decoded, so the two overlap.
+// ---------------------------------------------------------------------------------------------------------------
+
+struct Mailbox {
+    req: core::cell::UnsafeCell<Vec<f32>>,
+    res: core::cell::UnsafeCell<Vec<f32>>,
+    posted: core::sync::atomic::AtomicUsize,
+    done: core::sync::atomic::AtomicUsize,
+    stop: core::sync::atomic::AtomicBool,
+}
+// Safety: `req` is written by the byte thread only when every posted request is done (the main thread no longer
+// reads it) and read by the main thread only between seeing `posted` grow and publishing `done`; `res` is written by
+// the main thread before publishing `done` and read by the byte thread only after seeing it.
+unsafe impl Sync for Mailbox {}
+
+#[inline(always)]
+fn spin_until(f: impl Fn() -> bool) {
+    let mut i = 0u32;
+    while !f() {
+        i = i.wrapping_add(1);
+        if i % 64 == 0 {
+            std::thread::yield_now();
+        } else {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn generate_pipelined_impl<S: Simd>(
+    simd: S,
+    m: &HModelV,
+    first: i32,
+    out: &mut [i32],
+    state: &mut [f32],
+    zd: &mut [f32],
+    bst: &mut [i32; 3],
+    logits: &mut [f32],
+) -> usize {
+    use core::sync::atomic::Ordering::*;
+    let (e, mn, dc) = (&m.enc, &m.main, &m.dec);
+    let (d, po, dm, pm, v, eps) = (e.d, e.dp, mn.d, mn.dp, e.vocab, e.eps);
+    let start = m.delay_start.expect("pipelined decode needs main_delay 1");
+    let (se, rest) = state.split_at_mut(state_len(e));
+    let (sm, sd) = rest.split_at_mut(state_len(mn));
+    let (zd_row, rest_zd) = zd.split_at_mut(po);
+    let (pacc, rest_zd) = rest_zd.split_at_mut(if m.pool.is_some() { po + 1 } else { 0 });
+    let (_tacc, dacc) = rest_zd.split_at_mut(if m.think.is_some() { pm + 1 } else { 0 });
+    let mb = Mailbox {
+        req: core::cell::UnsafeCell::new(vec![0f32; po]),
+        res: core::cell::UnsafeCell::new(vec![0f32; po]),
+        posted: core::sync::atomic::AtomicUsize::new(0),
+        done: core::sync::atomic::AtomicUsize::new(0),
+        stop: core::sync::atomic::AtomicBool::new(false),
+    };
+    let mut steps = 0usize;
+    std::thread::scope(|sc| {
+        let mbr = &mb;
+        // the main thread: rms -> up -> main stack -> rms -> down, one patch per request
+        sc.spawn(move || {
+            simd.vectorize(
+                #[inline(always)]
+                || {
+                    let mut no = vec![0f32; po];
+                    let mut xm = vec![0f32; pm];
+                    let mut nm = vec![0f32; pm];
+                    let mut rest_m = vec![0f32; rest_len(mn, 1)];
+                    let mut seen = 0usize;
+                    loop {
+                        spin_until(|| mbr.posted.load(Acquire) > seen || mbr.stop.load(Acquire));
+                        if mbr.posted.load(Acquire) == seen {
+                            return;
+                        }
+                        let req = unsafe { &*mbr.req.get() };
+                        rms(&req[..po], &mut no, d, eps);
+                        matmul(simd, &m.up, MatIn { x: &no, ldx: po, t: 1, cols: d }, &mut xm, pm, false, m.nth);
+                        stack_impl(simd, mn, &mut xm, &mut rest_m, 1, 1, sm, m.nth);
+                        rms(&xm, &mut nm, dm, eps);
+                        let res = unsafe { &mut *mbr.res.get() };
+                        matmul(simd, &m.down, MatIn { x: &nm, ldx: pm, t: 1, cols: dm }, res, po, false, m.nth);
+                        seen += 1;
+                        mbr.done.store(seen, Release);
+                    }
+                },
+            )
+        });
+        simd.vectorize(
+            #[inline(always)]
+            || {
+                let mut hb = vec![0f32; po];
+                let mut yb = vec![0f32; po];
+                let mut no = vec![0f32; po];
+                let mut inrow = vec![0f32; po];
+                let mut mean = vec![0f32; po];
+                let mut pz = vec![0f32; po];
+                let mut rest_o = vec![0f32; rest_len(e, 1).max(rest_len(dc, 1))];
+                let mut tok = first;
+                for o in out.iter_mut() {
+                    get_row(&e.emb, tok as usize, &mut hb);
+                    stack_impl(simd, e, &mut hb, &mut rest_o, 1, 1, se, 1);
+                    let b = is_boundary(m, tok, bst);
+                    if b {
+                        inrow.copy_from_slice(&hb);
+                        if let Some(pool) = &m.pool {
+                            let (sum, cnt) = pacc.split_at_mut(po);
+                            let k = if cnt[0] > 0.0 { 1.0 / cnt[0] } else { 0.0 };
+                            for (y, s) in mean[..d].iter_mut().zip(&sum[..d]) {
+                                *y = s * k;
+                            }
+                            matmul(simd, pool, MatIn { x: &mean, ldx: po, t: 1, cols: d }, &mut pz, po, false, 1);
+                            for (x, z) in inrow[..d].iter_mut().zip(&pz[..d]) {
+                                *x += z;
+                            }
+                            sum[..d].copy_from_slice(&hb[..d]);
+                            cnt[0] = 1.0;
+                        }
+                        // this patch reads the previous patch's main output: wait for it (or the carried / start one)
+                        let posted = mbr.posted.load(Relaxed);
+                        if posted > 0 {
+                            spin_until(|| mbr.done.load(Acquire) == posted);
+                            zd_row[..d].copy_from_slice(&unsafe { &*mbr.res.get() }[..d]);
+                        } else if dacc[po] > 0.0 {
+                            zd_row[..d].copy_from_slice(&dacc[..d]);
+                        } else {
+                            zd_row[..d].copy_from_slice(start);
+                        }
+                        // post this patch's main step; it runs while this patch's bytes are decoded
+                        unsafe { (&mut *mbr.req.get())[..].copy_from_slice(&inrow) };
+                        mbr.posted.store(posted + 1, Release);
+                        steps += 1;
+                    } else if m.pool.is_some() {
+                        let (sum, cnt) = pacc.split_at_mut(po);
+                        for (s, h) in sum[..d].iter_mut().zip(&hb[..d]) {
+                            *s += h;
+                        }
+                        cnt[0] += 1.0;
+                    }
+                    matmul(simd, &m.res, MatIn { x: &hb, ldx: po, t: 1, cols: d }, &mut yb, po, false, 1);
+                    for (y, z) in yb[..d].iter_mut().zip(&zd_row[..d]) {
+                        *y += z;
+                    }
+                    stack_impl(simd, dc, &mut yb, &mut rest_o, 1, 1, sd, 1);
+                    rms(&yb, &mut no, d, eps);
+                    matmul(simd, &e.head, MatIn { x: &no, ldx: po, t: 1, cols: d }, &mut logits[..v], v, false, 1);
+                    let best = logits[..v].iter().enumerate().fold(0, |b, (j, &x)| if x > logits[b] { j } else { b });
+                    *o = best as i32;
+                    tok = best as i32;
+                }
+                // carry the last posted patch's output for the next call (the next patch reads it)
+                let posted = mbr.posted.load(Relaxed);
+                if posted > 0 {
+                    spin_until(|| mbr.done.load(Acquire) == posted);
+                    dacc[..d].copy_from_slice(&unsafe { &*mbr.res.get() }[..d]);
+                    dacc[po] = 1.0;
+                }
+                mbr.stop.store(true, Release);
+            },
+        );
+    });
+    steps
+}
+
+/// Greedy decode like `hnet_generate`, pipelined (main_delay 1 only): the main stack on its own thread(s).
+///
+/// # Safety
+/// As `hnet_generate`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn hnet_generate_pipelined(
+    m: *const HModel,
+    first: i32,
+    n: i32,
+    state: *mut f32,
+    zd: *mut f32,
+    bst: *mut i32,
+    logits: *mut f32,
+    out: *mut i32,
+) -> i64 {
+    let mv = unsafe { view(&*m) };
+    if mv.delay_start.is_none() {
+        return -1;
+    }
+    let level = isa::level(isa::current());
+    let (state, zd, bst, logits, out) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(state, hnet_state_len(&mv)),
+            core::slice::from_raw_parts_mut(zd, hnet_zd_len(&mv)),
+            &mut *(bst as *mut [i32; 3]),
+            core::slice::from_raw_parts_mut(logits, mv.enc.vocab),
+            core::slice::from_raw_parts_mut(out, n.max(0) as usize),
+        )
+    };
+    let steps = dispatch!(level, simd => generate_pipelined_impl(simd, &mv, first, out, state, zd, bst, logits));
     steps as i64
 }

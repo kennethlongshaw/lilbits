@@ -282,3 +282,44 @@ def test_think_halt_engine_matches_torch_rule():
         with torch.no_grad():
             ref = m(x)[0][0, -1].numpy()
         assert np.abs(lm.logits - ref).max() < 1e-4
+
+
+@pytest.mark.parametrize("pool", [False, True])
+def test_main_delay_engine_matches_torch(pool):
+    """main_delay=1: the engine reads the previous patch's main output (the start vector first), one call and split."""
+    torch.manual_seed(4)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2, n_dec=2,
+                                  align="start", max_patch=8, patch_pool=pool, main_delay=1))  # fmt: skip
+    with torch.no_grad():
+        nn.init.normal_(m.delay_start, std=0.5)
+        if pool:
+            nn.init.normal_(m.pool.weight, std=0.2)
+    m.eval()
+    x = toks()
+    with torch.no_grad():
+        ref, _ = m(x)
+    lm = fused_hnet.FusedHNet(fused_hnet.export(m, "f32"), block=16)
+    assert np.abs(lm.logits_all(x[0].numpy()) - ref[0].numpy()).max() < 1e-4
+    lm.reset()
+    lm.prefill(x[0, :37].numpy())
+    assert np.abs(lm.logits_all(x[0, 37:].numpy()) - ref[0, 37:].numpy()).max() < 1e-4
+
+
+@pytest.mark.parametrize("pool", [False, True])
+def test_pipelined_decode_matches_sequential(pool):
+    """main_delay=1: the pipelined decode (main stack on its own thread) gives the sequential greedy bytes, and a
+    second call continues where the first stopped."""
+    torch.manual_seed(5)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2, n_dec=2,
+                                  align="start", max_patch=8, patch_pool=pool, main_delay=1, conv_size=4))  # fmt: skip
+    with torch.no_grad():
+        nn.init.normal_(m.delay_start, std=0.5)
+        if pool:
+            nn.init.normal_(m.pool.weight, std=0.2)
+    arr = fused_hnet.export(m.eval(), "f32")
+    a, b = fused_hnet.FusedHNet(arr), fused_hnet.FusedHNet(arr)
+    for lm in (a, b):
+        lm.prefill(toks(30)[0].numpy())
+    want = a.generate(60) + a.generate(40)
+    got = b.generate_pipelined(60) + b.generate_pipelined(40)
+    assert got == want
