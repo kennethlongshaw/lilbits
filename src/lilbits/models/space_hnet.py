@@ -86,6 +86,10 @@ class SpaceHNetConfig:
     # emitted for a thought; `decode_thought` can render one through the byte decoder. Torch only.
     think: bool = False
     think_marker: int = 2
+    # main_delay = d > 0: the bytes of patch p read the main output of patch p - d (patches 0 .. d-1 read a learned
+    # start vector). The main step for patch p then has the whole of patch p's bytes to run in, alongside them on other
+    # cores: decode latency ~ max(per-byte work, main step) instead of their sum.
+    main_delay: int = 0
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -248,6 +252,7 @@ class SpaceHNet(nn.Module):
 
     def _extras(self) -> None:
         cfg, do = self.cfg, self.cfg.d_outer
+        self.delay_start = nn.Parameter(torch.zeros(do)) if cfg.main_delay else None
         self.think_k = 0
         self.think_pos = None  # (B,) byte positions to think after instead of the first think_marker (T = none)
         self.think_frac = None  # pretraining: every row thinks after patch int(n * think_frac) (compile-friendly)
@@ -365,6 +370,9 @@ class SpaceHNet(nn.Module):
         if p is not None:  # smooth over patches with each patch's boundary prob (padding patches: p 0, after the real)
             pc = p.new_zeros(B, n + 1).scatter(1, slot, p)[:, :n]
             zd = ema_scan(zd, pc)
+        if self.cfg.main_delay:  # patch p's bytes read patch p - delay's main output (the start vector before that)
+            dl = self.cfg.main_delay
+            zd = torch.cat([self.delay_start.to(zd.dtype).expand(B, dl, zd.shape[-1]), zd], 1)
         y = zd.gather(1, pid[..., None].expand(B, T, zd.shape[-1]))
         if p is not None:
             conf = torch.where(b, p, 1 - p)
