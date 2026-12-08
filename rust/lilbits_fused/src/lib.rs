@@ -1383,3 +1383,107 @@ mod tests {
         }
     }
 }
+
+/// One row (T = 1) through a GDN stack with nth threads in lockstep: one pool hand-off for the whole stack instead of
+/// one per matmul / head phase. Threads compute their own rows of every matmul and their own heads (conv taps on
+/// their heads' q / k / v channels included) and meet at a barrier after each phase (5 per layer). Same math as
+/// `stack_impl` with bt = 1.
+#[inline(always)]
+pub(crate) fn stack_step_lockstep<S: Simd>(simd: S, m: &ModelV, x: &mut [f32], state: &mut [f32], nth: usize) {
+    let nth = nth.min(m.h).max(1);
+    if nth <= 1 {
+        let mut rest = vec![0f32; work_len(m, 1) - m.dp];
+        stack_impl(simd, m, x, &mut rest, 1, 1, state, 1);
+        return;
+    }
+    let (d, dp, h, dh, hid, hp, ck) = (m.d, m.dp, m.h, m.dh, m.hid, m.hp, m.ck);
+    let rin = 4 * d + 2 * h;
+    let mut pb = vec![0f32; rin];
+    let mut ob = vec![0f32; dp];
+    let mut ub = vec![0f32; 2 * hp];
+    let nsl = m.layers.len() * h * dh * dh;
+    let nh = (ck - 1) * 3 * d;
+    assert!(state.len() >= nsl + m.layers.len() * nh && x.len() >= dp);
+    let (xp, pp, op, upp, sp) = (
+        SyncPtr(x.as_mut_ptr()),
+        SyncPtr(pb.as_mut_ptr()),
+        SyncPtr(ob.as_mut_ptr()),
+        SyncPtr(ub.as_mut_ptr()),
+        SyncPtr(state.as_mut_ptr()),
+    );
+    let qs = 1.0 / (dh as f32).sqrt();
+    let bar = pool::Barrier::new(nth);
+    // Safety (all views below): a phase only reads buffers no thread writes in that phase, or writes parts no other
+    // thread touches in it (its own matmul rows, its own heads' channels and states); phases end at bar.wait().
+    let view = |p: SyncPtr<f32>, n: usize| unsafe { core::slice::from_raw_parts(p.get(), n) };
+    let job = |tid: usize| {
+        simd.vectorize(
+            #[inline(always)]
+            || {
+                let mut nb = vec![0f32; dp];
+                let mut mb = vec![0f32; hp];
+                let mut xw = vec![0i32; dp.max(hp) / 4 + 16];
+                let mut scratch = vec![0f32; 3 * dh];
+                let (h0, h1) = split(h, nth, tid);
+                let me = (tid, nth);
+                for (l, ly) in m.layers.iter().enumerate() {
+                    rms(view(xp, dp), &mut nb, d, m.eps);
+                    rows_mv(simd, &ly.inp, &nb, d, &mut xw, me, (pp, rin), false);
+                    bar.wait();
+                    for hh in h0..h1 {
+                        let p = unsafe { core::slice::from_raw_parts_mut(pp.get(), rin) };
+                        if ck > 1 {
+                            // causal conv on this head's q, k and v channels (tap-major ck x 3d weights)
+                            let n = 3 * d;
+                            let (wh, wx) = ly.conv[..ck * n].split_at((ck - 1) * n);
+                            let hist = unsafe { core::slice::from_raw_parts_mut(sp.get().add(nsl + l * nh), nh) };
+                            for part in 0..3 {
+                                for c in part * d + hh * dh..part * d + (hh + 1) * dh {
+                                    let xc = p[c];
+                                    let mut acc = wx[c] * xc;
+                                    for j in 0..ck - 1 {
+                                        acc = wh[j * n + c].mul_add(hist[j * n + c], acc);
+                                    }
+                                    for j in 0..ck - 2 {
+                                        hist[j * n + c] = hist[(j + 1) * n + c];
+                                    }
+                                    hist[(ck - 2) * n + c] = xc;
+                                    p[c] = acc;
+                                }
+                            }
+                        }
+                        let (qh, kh, vh, gt, oh, sh, ab) = unsafe {
+                            let pr = pp.get();
+                            let ps = (l * h + hh) * dh * dh;
+                            (
+                                core::slice::from_raw_parts_mut(pr.add(hh * dh), dh),
+                                core::slice::from_raw_parts_mut(pr.add(d + hh * dh), dh),
+                                core::slice::from_raw_parts_mut(pr.add(2 * d + hh * dh), dh),
+                                core::slice::from_raw_parts(pr.add(3 * d + hh * dh), dh),
+                                core::slice::from_raw_parts_mut(op.get().add(hh * dh), dh),
+                                core::slice::from_raw_parts_mut(sp.get().add(ps), dh * dh),
+                                (*pr.add(4 * d + hh), *pr.add(4 * d + h + hh)),
+                            )
+                        };
+                        silu_inplace(simd, qh);
+                        silu_inplace(simd, kh);
+                        silu_inplace(simd, vh);
+                        let g = (ly.neg_a[hh], ly.dt_bias[hh]);
+                        head_step(simd, qh, kh, vh, gt, ab, g, oh, sh, &mut scratch, qs, m.eps);
+                    }
+                    bar.wait();
+                    rows_mv(simd, &ly.o, view(op, dp), d, &mut xw, me, (xp, dp), true);
+                    bar.wait();
+                    rms(view(xp, dp), &mut nb, d, m.eps);
+                    rows_mv(simd, &ly.up, &nb, d, &mut xw, me, (upp, 2 * hp), false);
+                    bar.wait();
+                    let u = view(upp, 2 * hp);
+                    silu_mul(simd, &mut mb[..hid], &u[..hid], &u[hid..2 * hid]);
+                    rows_mv(simd, &ly.down, &mb, hid, &mut xw, me, (xp, dp), true);
+                    bar.wait();
+                }
+            },
+        )
+    };
+    pool::get(nth).run(&job);
+}

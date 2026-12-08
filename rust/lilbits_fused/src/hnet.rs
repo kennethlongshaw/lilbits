@@ -159,13 +159,13 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         } else {
             None
         },
-        nth: m.threads.max(1) as usize,
+        nth: (m.threads.max(1) as usize).min(m.main.h.max(1) as usize),
         delay_start: if m.delay_start.is_null() {
             None
         } else {
             Some(unsafe { core::slice::from_raw_parts(m.delay_start, m.enc.d as usize) })
         },
-        nth_outer: m.outer_threads.max(1) as usize,
+        nth_outer: (m.outer_threads.max(1) as usize).min(m.enc.h.max(1) as usize),
         halt: if m.halt_w.is_null() {
             None
         } else {
@@ -337,7 +337,11 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 cols: d,
             };
             matmul(simd, &m.up, inp, xm, pm, false, m.nth);
-            stack_impl(simd, mn, xm, rest_m, bt_max, nb, sm, m.nth);
+            if nb == 1 && m.nth > 1 {
+                stack_step_lockstep(simd, mn, &mut xm[..pm], sm, m.nth); // one pool hand-off for the stack
+            } else {
+                stack_impl(simd, mn, xm, rest_m, bt_max, nb, sm, m.nth);
+            }
             for i in 0..nb {
                 rms(&xm[i * pm..(i + 1) * pm], &mut nm[i * pm..(i + 1) * pm], dm, eps);
             }
@@ -688,7 +692,6 @@ fn generate_pipelined_impl<S: Simd>(
                     let mut no = vec![0f32; po];
                     let mut xm = vec![0f32; pm];
                     let mut nm = vec![0f32; pm];
-                    let mut rest_m = vec![0f32; rest_len(mn, 1)];
                     let mut seen = 0usize;
                     loop {
                         spin_until(|| mbr.posted.load(Acquire) > seen || mbr.stop.load(Acquire));
@@ -698,7 +701,7 @@ fn generate_pipelined_impl<S: Simd>(
                         let req = unsafe { &*mbr.req.get() };
                         rms(&req[..po], &mut no, d, eps);
                         matmul(simd, &m.up, MatIn { x: &no, ldx: po, t: 1, cols: d }, &mut xm, pm, false, m.nth);
-                        stack_impl(simd, mn, &mut xm, &mut rest_m, 1, 1, sm, m.nth);
+                        stack_step_lockstep(simd, mn, &mut xm, sm, m.nth);
                         rms(&xm, &mut nm, dm, eps);
                         let res = unsafe { &mut *mbr.res.get() };
                         matmul(simd, &m.down, MatIn { x: &nm, ldx: pm, t: 1, cols: dm }, res, po, false, m.nth);

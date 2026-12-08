@@ -323,3 +323,26 @@ def test_pipelined_decode_matches_sequential(pool):
     want = a.generate(60) + a.generate(40)
     got = b.generate_pipelined(60) + b.generate_pipelined(40)
     assert got == want
+
+
+@pytest.mark.parametrize("delay", [0, 1])
+def test_threaded_engine_matches_single_thread(delay):
+    """Threads (main stack in lockstep for single-row steps, capped at the heads) give the single-thread logits and
+    greedy bytes; delay 1 also through the pipelined decode."""
+    torch.manual_seed(6)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=3, n_dec=2,
+                                  align="start", max_patch=8, conv_size=4, main_delay=delay))  # fmt: skip
+    arr = fused_hnet.export(m.eval(), "f32")
+    x = toks()[0].numpy()
+    one = fused_hnet.FusedHNet(arr)
+    for threads in (2, 3, 8):
+        lm = fused_hnet.FusedHNet(arr, threads=threads, outer_threads=threads)
+        assert np.abs(lm.logits_all(x) - one.logits_all(x)).max() < 1e-4
+        one.reset(); lm.reset()
+        one.prefill(x[:40]); lm.prefill(x[:40])
+        want = one.generate(50)
+        assert lm.generate(50) == want
+        if delay:
+            lm.reset(); lm.prefill(x[:40])
+            assert lm.generate_pipelined(50) == want
+        one.reset()
