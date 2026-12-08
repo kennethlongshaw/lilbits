@@ -248,6 +248,9 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (e, mn, dc) = (&m.enc, &m.main, &m.dec);
     let (d, po, dm, pm, v, eps) = (e.d, e.dp, mn.d, mn.dp, e.vocab, e.eps);
     let bt_max = r.bt;
+    // per-byte stacks: threads only for prefill blocks; a single decode byte is too little work for a pool hand-off
+    // (outer threads made decode ~10% slower at every main thread count on a 13900KF)
+    let nto = if bt_max == 1 { 1 } else { m.nth_outer };
     let (se, rest) = r.state.split_at_mut(state_len(e));
     let (sm, sd) = rest.split_at_mut(state_len(mn));
     let w = &mut *r.work;
@@ -281,7 +284,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         for t in 0..bt {
             get_row(&e.emb, r.toks[t0 + t] as usize, &mut hb[t * po..(t + 1) * po]);
         }
-        stack_impl(simd, e, hb, rest_o, bt_max, bt, se, m.nth_outer);
+        stack_impl(simd, e, hb, rest_o, bt_max, bt, se, nto);
         // main stack on the block's boundary rows
         rows.clear();
         for t in 0..bt {
@@ -410,7 +413,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             t: bt,
             cols: d,
         };
-        matmul(simd, &m.res, inp, yb, po, false, m.nth_outer);
+        matmul(simd, &m.res, inp, yb, po, false, nto);
         let mut next = 0;
         for t in 0..bt {
             if next < nb && rows[next] == t {
@@ -439,7 +442,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
             dacc[..d].copy_from_slice(&zb[(nb - 1) * po..(nb - 1) * po + d]);
             dacc[po] = 1.0;
         }
-        stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, m.nth_outer);
+        stack_impl(simd, dc, yb, rest_o, bt_max, bt, sd, nto);
         if r.all_logits {
             for t in 0..bt {
                 rms(&yb[t * po..(t + 1) * po], &mut no[t * po..(t + 1) * po], d, eps);
@@ -450,7 +453,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: bt,
                 cols: d,
             };
-            matmul(simd, &e.head, inp, &mut r.logits[t0 * v..], v, false, m.nth_outer);
+            matmul(simd, &e.head, inp, &mut r.logits[t0 * v..], v, false, nto);
         } else if t0 + bt == tt {
             rms(&yb[(bt - 1) * po..bt * po], &mut no[..po], d, eps);
             let inp = MatIn {
@@ -459,7 +462,7 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 t: 1,
                 cols: d,
             };
-            matmul(simd, &e.head, inp, &mut r.logits[..v], v, false, m.nth_outer);
+            matmul(simd, &e.head, inp, &mut r.logits[..v], v, false, nto);
         }
         t0 += bt;
     }

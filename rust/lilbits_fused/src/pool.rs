@@ -136,16 +136,48 @@ fn worker(sh: Arc<Shared>, tid: usize) {
     }
 }
 
-/// The process-wide pool with n threads (recreated if n changes).
-pub fn get(n: usize) -> Arc<Pool> {
+/// The process-wide pool, used by n threads. It only grows: callers with different thread counts (the main stack
+/// and the per-byte stacks) share one pool instead of recreating it on every switch, which used to spawn and tear
+/// down threads several times per byte whenever the two counts differed.
+pub fn get(n: usize) -> PoolN {
     static POOL: OnceLock<Mutex<Option<Arc<Pool>>>> = OnceLock::new();
+    let n = n.max(1);
     let mut slot = POOL.get_or_init(Default::default).lock().unwrap();
-    match &*slot {
-        Some(p) if p.threads() == n => p.clone(),
+    let pool = match &*slot {
+        Some(p) if p.threads() >= n => p.clone(),
         _ => {
             let p = Arc::new(Pool::new(n));
             *slot = Some(p.clone());
             p
+        }
+    };
+    PoolN { pool, n }
+}
+
+/// The shared pool restricted to its first n threads (the others run an empty job).
+pub struct PoolN {
+    pool: Arc<Pool>,
+    n: usize,
+}
+
+impl PoolN {
+    pub fn threads(&self) -> usize {
+        self.n
+    }
+
+    /// Run job(tid) for every tid in 0..n (tid 0 on the calling thread); returns when all have finished.
+    pub fn run(&self, job: &(dyn Fn(usize) + Sync)) {
+        let n = self.n;
+        if n == 1 {
+            job(0);
+        } else if n == self.pool.threads() {
+            self.pool.run(job);
+        } else {
+            self.pool.run(&|tid| {
+                if tid < n {
+                    job(tid)
+                }
+            });
         }
     }
 }

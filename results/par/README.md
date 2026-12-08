@@ -38,3 +38,19 @@ With the byte layers on 1 thread (decode us/B):
 
 No cliff. Best 48 us/B (20.8 KB/s), 2.2x the single thread; past 4-5 main threads the sequential per-byte encoder /
 decoder dominates. Byte-layer threads do not help decode (4 + 4 threads: 56-60 us/B).
+
+## Engine fix (same day)
+
+The real cause of the cliff: `pool::get(n)` kept one process-wide pool and recreated it whenever n changed. The main
+stack (min(threads, heads)) and the per-byte stacks (min(threads, 4)) ask for different n once threads > 4, so the
+pool spawned and tore down its threads several times per byte. Now the pool only grows and each caller runs on its
+first n threads (`PoolN`), and a single decode byte runs the per-byte stacks on one thread (prefill blocks still
+use outer threads). Default config (outer = threads), us/B:
+
+| threads | 1 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|
+| 5 heads prefill / decode | 24.4 / 104.4 | 12.7 / 54.9 | 12.3 / 49.9 | 12.2 / 49.4 | 12.5 / 53.2 | 12.6 / 56.1 |
+| 8 heads prefill / decode | 23.6 / 105.6 | 13.5 / 51.1 | 12.6 / 53.7 | 12.7 / 49.2 | 12.7 / **47.5** | 13.1 / 48.3 |
+
+No cliff; prefill 81 KB/s and decode ~21 KB/s at 6-8 threads (2.2x decode, 2x prefill vs 1 thread). Past ~5 threads
+decode is bound by the sequential per-byte encoder / decoder.
