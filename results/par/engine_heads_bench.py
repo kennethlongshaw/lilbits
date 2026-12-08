@@ -1,17 +1,19 @@
 """Engine decode/prefill speed vs threads: 5-head base vs 8-head model (same 10M space recipe).
 Interleaved A/B per thread count, best of R repeats, real text prompt."""
 import sys
+import os
 import time
 
 import numpy as np
 
 from lilbits.inference.fused_hnet import FusedHNet
 
-MODELS = {"5 heads": "runs/10m_rep/s3b.w8a8.npz", "8 heads": "runs/par/h8/s3b.w8a8.npz"}
+MODELS = {"5 heads": os.environ.get("M5", "runs/10m_rep/s3b.w8a8.npz"), "8 heads": os.environ.get("M8", "runs/par/h8/s3b.w8a8.npz")}
 THREADS = [int(t) for t in sys.argv[1].split(",")] if len(sys.argv) > 1 else [1, 2, 4, 5, 8]
 OUTER = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 R = int(sys.argv[2]) if len(sys.argv) > 2 else 3
-text = open("README.md", "rb").read()[:2048]
+import os
+text = open(os.environ.get("PROMPT", "README.md"), "rb").read()[:2048]
 prompt = np.frombuffer(text, np.uint8).astype(np.int32)
 N = 1024
 arrs = {k: dict(np.load(v)) for k, v in MODELS.items()}

@@ -54,3 +54,9 @@ use outer threads). Default config (outer = threads), us/B:
 
 No cliff; prefill 81 KB/s and decode ~21 KB/s at 6-8 threads (2.2x decode, 2x prefill vs 1 thread). Past ~5 threads
 decode is bound by the sequential per-byte encoder / decoder.
+
+Note on the decode numbers above: the SFT checkpoints decode into puzzle-like digit strings after any prompt
+(2.4 bytes per main step), so their per-byte cost is ~2x prose. On the pretrained checkpoints with a 2 KB WikiText
+prompt (~5 bytes per main step), decode us/B at 1 / 4 / 6 / 8 threads: 5 heads 62.9 / 44.5 / 41.6 / 45.2, 8 heads
+59.2 / 39.5 / **38.8** / 39.1 (25.8 KB/s); prefill 26 -> 13 us/B. Same peak as before the fix (~25 KB/s at 4 threads),
+now holding at 6-8 threads instead of collapsing.
