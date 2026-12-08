@@ -16,7 +16,7 @@
 //! threads, and calls the kernels whose CPU features `isa.rs` detected at runtime.
 
 use core::ffi::c_void;
-use fearless_simd::{Level, Simd, dispatch, f32x16, i32x16, prelude::*};
+use fearless_simd::{Level, Simd, dispatch, f32x8, f32x16, i32x16, prelude::*};
 
 pub mod bundle;
 mod hnet;
@@ -318,9 +318,28 @@ fn softplus(x: f32) -> f32 {
     if x > 20.0 { x } else { x.exp().ln_1p() }
 }
 
+/// x . y with 8 independent partial sums (vectorizes; a plain f32 `.sum()` is one serial dependency chain).
+#[inline(always)]
+fn dot8(x: &[f32], y: &[f32]) -> f32 {
+    let n = x.len().min(y.len());
+    let mut acc = [0f32; 8];
+    let (xc, yc) = (x[..n].chunks_exact(8), y[..n].chunks_exact(8));
+    let (xr, yr) = (xc.remainder(), yc.remainder());
+    for (a, b) in xc.zip(yc) {
+        for j in 0..8 {
+            acc[j] = a[j].mul_add(b[j], acc[j]);
+        }
+    }
+    let mut s = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+    for (a, b) in xr.iter().zip(yr) {
+        s += a * b;
+    }
+    s
+}
+
 #[inline(always)]
 fn rms(x: &[f32], y: &mut [f32], n: usize, eps: f32) {
-    let ss: f32 = x[..n].iter().map(|v| v * v).sum();
+    let ss: f32 = dot8(&x[..n], &x[..n]);
     let r = 1.0 / (ss / n as f32 + eps).sqrt();
     for (o, v) in y[..n].iter_mut().zip(&x[..n]) {
         *o = v * r;
@@ -331,14 +350,14 @@ fn rms(x: &[f32], y: &mut [f32], n: usize, eps: f32) {
 #[inline(always)]
 fn rms_inplace(x: &mut [f32], eps: f32) {
     let n = x.len();
-    let ss: f32 = x.iter().map(|v| v * v).sum();
+    let ss: f32 = dot8(x, x);
     let r = 1.0 / (ss / n as f32 + eps).sqrt();
     x.iter_mut().for_each(|v| *v *= r);
 }
 
 #[inline(always)]
 fn l2n(x: &mut [f32], mul: f32) {
-    let nr = x.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let nr = dot8(x, x).sqrt();
     let r = mul / nr.max(1e-12);
     x.iter_mut().for_each(|v| *v *= r);
 }
@@ -597,6 +616,131 @@ pub struct Run<'a> {
     pub nth: usize,
 }
 
+// GDN state kernels (S is dh x dh, row i = key dim i). Columns 8 at a time with the accumulators in registers; the
+// scalar tail covers dh % 8 (head sizes here are 32 and 40).
+
+/// u = S^T k and w = S^T q; returns k . q.
+#[inline(always)]
+fn s_read2<S: Simd>(simd: S, sh: &[f32], kh: &[f32], qh: &[f32], u: &mut [f32], w: &mut [f32]) -> f32 {
+    match kh.len() {
+        32 => s_read2_n::<S, 4>(simd, sh, kh, qh, u, w),
+        40 => s_read2_n::<S, 5>(simd, sh, kh, qh, u, w),
+        64 => s_read2_n::<S, 8>(simd, sh, kh, qh, u, w),
+        _ => s_read2_any(simd, sh, kh, qh, u, w),
+    }
+    dot8(kh, qh)
+}
+
+/// N column blocks of 8 accumulated together: 2N independent FMA chains instead of 2 (the loop was FMA-latency bound).
+#[inline(always)]
+fn s_read2_n<S: Simd, const N: usize>(simd: S, sh: &[f32], kh: &[f32], qh: &[f32], u: &mut [f32], w: &mut [f32]) {
+    let dh = 8 * N;
+    let mut au = [f32x8::splat(simd, 0.0); N];
+    let mut aw = [f32x8::splat(simd, 0.0); N];
+    for i in 0..dh {
+        let (kv, qv) = (f32x8::splat(simd, kh[i]), f32x8::splat(simd, qh[i]));
+        let row = &sh[i * dh..(i + 1) * dh];
+        for c in 0..N {
+            let sv = f32x8::from_slice(simd, &row[8 * c..8 * c + 8]);
+            au[c] = sv.mul_add(kv, au[c]);
+            aw[c] = sv.mul_add(qv, aw[c]);
+        }
+    }
+    for c in 0..N {
+        au[c].store_slice(&mut u[8 * c..8 * c + 8]);
+        aw[c].store_slice(&mut w[8 * c..8 * c + 8]);
+    }
+}
+
+#[inline(always)]
+fn s_read2_any<S: Simd>(simd: S, sh: &[f32], kh: &[f32], qh: &[f32], u: &mut [f32], w: &mut [f32]) {
+    let dh = kh.len();
+    let n8 = dh / 8 * 8;
+    for c in (0..n8).step_by(8) {
+        let mut au = f32x8::splat(simd, 0.0);
+        let mut aw = f32x8::splat(simd, 0.0);
+        for i in 0..dh {
+            let sv = f32x8::from_slice(simd, &sh[i * dh + c..i * dh + c + 8]);
+            au = sv.mul_add(f32x8::splat(simd, kh[i]), au);
+            aw = sv.mul_add(f32x8::splat(simd, qh[i]), aw);
+        }
+        au.store_slice(&mut u[c..c + 8]);
+        aw.store_slice(&mut w[c..c + 8]);
+    }
+    for c in n8..dh {
+        let (mut a, mut b) = (0f32, 0f32);
+        for i in 0..dh {
+            a += sh[i * dh + c] * kh[i];
+            b += sh[i * dh + c] * qh[i];
+        }
+        u[c] = a;
+        w[c] = b;
+    }
+}
+
+/// y = A^T x.
+#[inline(always)]
+fn s_read1<S: Simd>(simd: S, ah: &[f32], x: &[f32], y: &mut [f32]) {
+    match x.len() {
+        32 => s_read1_n::<S, 4>(simd, ah, x, y),
+        40 => s_read1_n::<S, 5>(simd, ah, x, y),
+        64 => s_read1_n::<S, 8>(simd, ah, x, y),
+        dh => {
+            let n8 = dh / 8 * 8;
+            for c in (0..n8).step_by(8) {
+                let mut acc = f32x8::splat(simd, 0.0);
+                for i in 0..dh {
+                    acc = f32x8::from_slice(simd, &ah[i * dh + c..i * dh + c + 8]).mul_add(f32x8::splat(simd, x[i]), acc);
+                }
+                acc.store_slice(&mut y[c..c + 8]);
+            }
+            for c in n8..dh {
+                y[c] = (0..dh).map(|i| ah[i * dh + c] * x[i]).sum();
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn s_read1_n<S: Simd, const N: usize>(simd: S, ah: &[f32], x: &[f32], y: &mut [f32]) {
+    let dh = 8 * N;
+    // two row halves interleaved: 2N chains
+    let mut a0 = [f32x8::splat(simd, 0.0); N];
+    let mut a1 = [f32x8::splat(simd, 0.0); N];
+    for i in (0..dh).step_by(2) {
+        let (x0, x1) = (f32x8::splat(simd, x[i]), f32x8::splat(simd, x[i + 1]));
+        let (r0, r1) = (&ah[i * dh..(i + 1) * dh], &ah[(i + 1) * dh..(i + 2) * dh]);
+        for c in 0..N {
+            a0[c] = f32x8::from_slice(simd, &r0[8 * c..8 * c + 8]).mul_add(x0, a0[c]);
+            a1[c] = f32x8::from_slice(simd, &r1[8 * c..8 * c + 8]).mul_add(x1, a1[c]);
+        }
+    }
+    for c in 0..N {
+        (a0[c] + a1[c]).store_slice(&mut y[8 * c..8 * c + 8]);
+    }
+}
+
+/// S[i][j] <- decay S[i][j] + a_i u_j.
+#[inline(always)]
+fn s_rank1<S: Simd>(simd: S, sh: &mut [f32], decay: f32, a: &[f32], u: &[f32]) {
+    let dh = a.len();
+    let n8 = dh / 8 * 8;
+    let dv = f32x8::splat(simd, decay);
+    for c in (0..n8).step_by(8) {
+        let uc = f32x8::from_slice(simd, &u[c..c + 8]);
+        for i in 0..dh {
+            let o = i * dh + c;
+            let sv = f32x8::from_slice(simd, &sh[o..o + 8]);
+            sv.mul_add(dv, uc * f32x8::splat(simd, a[i])).store_slice(&mut sh[o..o + 8]);
+        }
+    }
+    for c in n8..dh {
+        for i in 0..dh {
+            sh[i * dh + c] = decay * sh[i * dh + c] + a[i] * u[c];
+        }
+    }
+}
+
 /// One GDN head for one token: normalize q, k; gated delta-rule update of the head's state S (D x D, row-major);
 /// write o = RMSNorm(S^T q) * silu(gate).
 #[inline(always)]
@@ -624,27 +768,12 @@ fn head_step<S: Simd>(
     let beta = 1.0 / (1.0 + (-b).exp());
     let decay = (neg_a * softplus(a + dt_bias)).exp();
     // u = S^T k, w = S^T q (read pass); delta = (v - decay u) beta; S <- decay S + k delta^T; o = decay w + (k.q) delta
-    u.fill(0.0);
-    wv.fill(0.0);
-    let mut kq = 0f32;
-    for (i, row) in sh.chunks_exact(dh).enumerate() {
-        let (ki, qi) = (kh[i], qh[i]);
-        kq += ki * qi;
-        for ((uj, wj), &sj) in u.iter_mut().zip(wv.iter_mut()).zip(row) {
-            *uj += sj * ki;
-            *wj += sj * qi;
-        }
-    }
+    let kq = s_read2(simd, sh, kh, qh, u, wv);
     for j in 0..dh {
         u[j] = (vh[j] - decay * u[j]) * beta;
         oh[j] = decay * wv[j] + kq * u[j];
     }
-    for (i, row) in sh.chunks_exact_mut(dh).enumerate() {
-        let ki = kh[i];
-        for (sj, &uj) in row.iter_mut().zip(u.iter()) {
-            *sj = decay * *sj + ki * uj;
-        }
-    }
+    s_rank1(simd, sh, decay, kh, u);
     rms_inplace(oh, eps);
     gbuf.copy_from_slice(oh);
     silu_mul(simd, oh, gt, gbuf);
@@ -836,7 +965,6 @@ fn stack_impl<S: Simd>(
     }
 }
 
-
 // ---------------------------------------------------------------------------------------------------------------
 // Range-parallel prefill
 // ---------------------------------------------------------------------------------------------------------------
@@ -854,7 +982,8 @@ fn stack_impl<S: Simd>(
 /// row-major) also tracks A <- M A and writes c = A^T q.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn head_raw(
+fn head_raw<S: Simd>(
+    simd: S,
     qh: &mut [f32],
     kh: &mut [f32],
     vh: &[f32],
@@ -873,44 +1002,20 @@ fn head_raw(
     l2n(kh, 1.0);
     let beta = 1.0 / (1.0 + (-b).exp());
     let decay = (neg_a * softplus(a + dt_bias)).exp();
-    u.fill(0.0);
-    wv.fill(0.0);
-    let mut kq = 0f32;
-    for (i, row) in sh.chunks_exact(dh).enumerate() {
-        let (ki, qi) = (kh[i], qh[i]);
-        kq += ki * qi;
-        for ((uj, wj), &sj) in u.iter_mut().zip(wv.iter_mut()).zip(row) {
-            *uj += sj * ki;
-            *wj += sj * qi;
-        }
-    }
+    let kq = s_read2(simd, sh, kh, qh, u, wv);
     for j in 0..dh {
         u[j] = (vh[j] - decay * u[j]) * beta;
         oh[j] = decay * wv[j] + kq * u[j];
     }
-    for (i, row) in sh.chunks_exact_mut(dh).enumerate() {
-        let ki = kh[i];
-        for (sj, &uj) in row.iter_mut().zip(u.iter()) {
-            *sj = decay * *sj + ki * uj;
-        }
-    }
+    s_rank1(simd, sh, decay, kh, u);
     if let Some((am, c)) = track {
-        // r = A^T k; A <- decay (A - beta k r^T); c = A^T q
-        u.fill(0.0);
-        for (i, row) in am.chunks_exact(dh).enumerate() {
-            let ki = kh[i];
-            for (rj, &aj) in u.iter_mut().zip(row) {
-                *rj += aj * ki;
-            }
+        // r = A^T k; A <- decay A - (decay beta k) r^T; c = A^T q
+        s_read1(simd, am, kh, u);
+        for (w, &k) in wv.iter_mut().zip(kh.iter()) {
+            *w = -decay * beta * k;
         }
-        c.fill(0.0);
-        for (i, row) in am.chunks_exact_mut(dh).enumerate() {
-            let (bk, qi) = (beta * kh[i], qh[i]);
-            for ((aj, &rj), cj) in row.iter_mut().zip(u.iter()).zip(c.iter_mut()) {
-                *aj = decay * (*aj - bk * rj);
-                *cj += *aj * qi;
-            }
-        }
+        s_rank1(simd, am, decay, wv, u);
+        s_read1(simd, am, qh, c);
     }
 }
 
@@ -980,6 +1085,8 @@ fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: 
         SyncPtr(bend.as_mut_ptr()),
         SyncPtr(sstart.as_mut_ptr()),
     );
+    let mut stops = vec![usize::MAX; nr * h];
+    let stp = SyncPtr(stops.as_mut_ptr());
     let pool = pool::get(nr);
     // Safety (every unsafe slice below): thread tid only writes rows [r0, r1) of the row buffers and its own range's
     // entries of hists / aend / bend; shared reads are of data written before the current `run` started.
@@ -1070,6 +1177,11 @@ fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: 
                         }
                     }
                     let mut scratch = vec![0f32; 2 * dh];
+                    // A decays geometrically; once it is negligible (< 1e-20) the start state no longer reaches
+                    // this head's outputs: stop tracking (and correcting) from that row. Without this A runs into
+                    // denormal floats, which made a tracked row ~4x slower.
+                    let stop = unsafe { core::slice::from_raw_parts_mut(stp.get().add(tid * h), h) };
+                    stop.fill(usize::MAX);
                     for t in 0..r1 - r0 {
                         let row = &mut p[t * rin..(t + 1) * rin];
                         let (qkv, rest) = row.split_at_mut(3 * d);
@@ -1078,7 +1190,14 @@ fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: 
                         let (k, vv) = kv.split_at_mut(d);
                         for hh in 0..h {
                             let s = hh * dh..(hh + 1) * dh;
-                            let track = if tid > 0 {
+                            if tid > 0 && stop[hh] == usize::MAX && t % 8 == 7 {
+                                let ah = &mut am[hh * dh * dh..(hh + 1) * dh * dh];
+                                if ah.iter().all(|x| x.abs() < 1e-20) {
+                                    ah.fill(0.0);
+                                    stop[hh] = t;
+                                }
+                            }
+                            let track = if tid > 0 && t < stop[hh] {
                                 Some((
                                     &mut am[hh * dh * dh..(hh + 1) * dh * dh],
                                     &mut c[t * h * dh + hh * dh..t * h * dh + (hh + 1) * dh],
@@ -1087,6 +1206,7 @@ fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: 
                                 None
                             };
                             head_raw(
+                                simd,
                                 &mut q[s.clone()],
                                 &mut k[s.clone()],
                                 &vv[s.clone()],
@@ -1126,17 +1246,16 @@ fn stack_ranges<S: Simd>(simd: S, m: &ModelV, xb: &mut [f32], bt: usize, state: 
                     let (x, n, p, o) = (rows(xp, dp, r0, r1), rows(np_, dp, r0, r1), rows(pp, rin, r0, r1), rows(op, dp, r0, r1));
                     let (u, mm, c) = (rows(up, 2 * hp, r0, r1), rows(mp, hp, r0, r1), rows(cp, h * dh, r0, r1));
                     let s0 = unsafe { core::slice::from_raw_parts(ssp.get().add(tid * hs), hs) };
+                    let stop = unsafe { core::slice::from_raw_parts(stp.get().add(tid * h), h) };
+                    let mut corr = vec![0f32; dh];
                     let mut gbuf = vec![0f32; dh];
                     for t in 0..r1 - r0 {
                         for hh in 0..h {
                             let oh = &mut o[t * dp + hh * dh..t * dp + (hh + 1) * dh];
-                            if tid > 0 {
+                            if tid > 0 && t < stop[hh] {
                                 let ch = &c[t * h * dh + hh * dh..t * h * dh + (hh + 1) * dh];
-                                let sh = &s0[hh * dh * dh..(hh + 1) * dh * dh];
-                                for (mi, &cm) in ch.iter().enumerate() {
-                                    let sr = &sh[mi * dh..(mi + 1) * dh];
-                                    oh.iter_mut().zip(sr).for_each(|(y, s)| *y += cm * s);
-                                }
+                                s_read1(simd, &s0[hh * dh * dh..(hh + 1) * dh * dh], ch, &mut corr);
+                                oh.iter_mut().zip(&corr).for_each(|(y, c)| *y += c);
                             }
                             rms_inplace(oh, m.eps);
                             gbuf.copy_from_slice(oh);
@@ -1816,3 +1935,4 @@ pub(crate) fn stack_step_lockstep<S: Simd>(simd: S, m: &ModelV, x: &mut [f32], s
     };
     pool::get(nth).run(&job);
 }
+

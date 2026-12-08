@@ -83,3 +83,28 @@ the GDN recurrence (scalar head_step, dk^2 per head per byte) is ~40% of single-
 and tracking A triples it. The machine itself scales: 8 independent single-thread prefills run at 37 KB/s each
 (296 KB/s total). Next lever: a chunked (WY / UT) recurrence that turns the per-byte dk^2 updates into small matmuls;
 it speeds up the sequential path and makes the range correction cheap.
+
+### Update: faster state kernels and the denormal fix (same day)
+
+Per-phase timing of single-thread prefill (32 KB) showed the GDN recurrence at 35% (291 ms of 842), the matmuls at
+~60% and already near the int8 peak. Two fixes:
+
+1. State kernels in SIMD with 8-wide column blocks accumulated together (the read pass was bound by FMA latency):
+   a head step at head size 32 went from 132 to 109 ns, a tracked step from 274 to 171 ns; reductions (dot, rms, L2
+   norm) use 8 partial sums. Single thread 39-43 -> 46-49 KB/s.
+2. The tracked map A_t (a product of decays and contractions) runs into denormal floats a few hundred rows into a
+   range, which made tracked rows ~4x slower. Tracking stops per head once every entry of A is below 1e-20 (the start
+   state no longer reaches the outputs), and the correction is skipped from that row on.
+
+Prefill KB/s, 8-head pretrained model, WikiText (prefill_ranges_bench.py, best of 3, idle machine):
+
+| prompt | 1 thread | heads split, 8 threads | ranges 4 | ranges 8 (block 4096) |
+|---|---|---|---|---|
+| 2 KB | 48 | 88 | 128 | 185 |
+| 8 KB | 49 | 93 | 135 | **222** |
+| 32 KB | 47 | 90 | 135 | **220** |
+| 128 KB | 48 | 92 | 136 | **216** |
+
+Ranges 8 is 2.4x the head split and 4.6x one thread, flat from 8 to 128 KB. Exactness unchanged (f32: max logit
+difference 3.5e-5 vs sequential; W8A8 bpb 1.3670 vs 1.3663 from int8 rounding flips). A chunked (WY/UT) recurrence
+was not needed for this.
