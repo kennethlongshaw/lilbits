@@ -1,0 +1,24 @@
+# 8 main heads (head dim 40) vs the 5-head space 10M base (2026-12-08)
+
+Same recipe as the space base (enc 1 / dec 3, main 7 x 320, Muon pretraining), only `heads_main` 5 -> 8. Then the
+agent pipeline: 3a general SFT, 3b check + repair SFT, GRPO 400 (Muon, repeat cost 1.0).
+
+| | WikiText test bpb | 3b acc L0/L1/L2/L3 | GRPO acc L0/L1/L2/L3 |
+|---|---|---|---|
+| 5 heads (runs/10m_rep) | 1.384 | 54 / 45 / 37 / 30 | 76 / 49 / 41 / 26 |
+| 8 heads (runs/par/h8) | 1.389 | 58 / 48 / 30 / 22 | 71 / 54 / 39 / 36 |
+
+Paired McNemar after GRPO (compare_h8.log): L0 p = 0.12, L1 p = 0.15, L2 p = 0.66 (ties), L3 +9 points p = 1e-4.
+Pretraining step time about 10-15% slower on the GPU (smaller heads).
+
+Engine (W8A8, batch 1, 2 KB prompt, 1,024 greedy bytes, best of 5, idle machine, i9-13900KF, threads not pinned;
+`engine_heads_bench.py`, bench_heads.log), decode us/B:
+
+| threads | 1 | 2 | 3 | 4 | 5 | 6 | 8 |
+|---|---|---|---|---|---|---|---|
+| 5 heads | 106.5 | 71.8 | 61.8 | 59.5 | 118.1 | 121.4 | 118.7 |
+| 8 heads | 107.2 | 70.3 | 60.6 | 56.2 | 120.4 | 144.7 | 173.9 |
+
+More heads did not fix the scaling: both peak at 4 threads and fall off a cliff at 5. The engine does not pin its
+threads, and lockstep waits for the slowest one, so the likely cause is threads landing on E-cores / being migrated,
+not the head split. Quality: 8 heads is free (ties at L0-L2, better on unseen L3).

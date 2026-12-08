@@ -1,0 +1,6 @@
+stage 4 acc: acc by task, levels L0 / L1 / L2 / L3 (L3 never trained)
+  knights_knaves    42 /  21 /   5 /   0
+  circuit_logic     75 /  81 /  80 /  88
+  mini_sudoku       83 /  45 /  16 /   9
+  course_schedule   85 /  68 /  56 /  45
+  task mean         71 /  54 /  39 /  36

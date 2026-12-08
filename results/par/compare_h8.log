@@ -1,0 +1,6 @@
+{"ckpt": "runs/10m_rep/s4.pt", "fmt": "w8a8", "bundle_bytes": 10824256, "engine_bpb64": 5.381177450833563}
+{"ckpt": "runs/par/h8/s4.pt", "fmt": "w8a8", "bundle_bytes": 10824256, "engine_bpb64": 8.843948641233554}
+L0: 75.8% -> 71.2%  (only A 70, only B 52, McNemar p = 0.123)
+L1: 48.8% -> 53.8%  (only A 77, only B 97, McNemar p = 0.15)
+L2: 40.8% -> 39.2%  (only A 69, only B 63, McNemar p = 0.664)
+L3: 26.5% -> 35.5%  (only A 24, only B 60, McNemar p = 0.000107)
