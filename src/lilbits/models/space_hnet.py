@@ -51,6 +51,7 @@ class SpaceHNetConfig:
     outer_conv: int = 0  # > 0: the byte encoder / decoder GDN blocks use this q / k / v conv width instead
     byte_attn: int = 0  # > 0: causal sliding-window self-attention over the last byte_attn bytes before the encoder
     byte_attn_heads: int = 4
+    byte_attn_pos: str = "bias"  # bias (learned per head and distance) | rope | embed (learned per-distance key vectors)
     stem_conv: int = 0  # > 0: a causal depthwise conv (+ SiLU) of this width on the byte embeddings, residual (torch)
     # main_loops > 1: the main network runs this many times per patch with shared weights, each pass on the previous
     # pass's output plus the patch input (input injection) and with its own GDN states: hidden-state "thinking" in
@@ -350,12 +351,13 @@ class LocalByteAttention(nn.Module):
     """Pre-norm causal sliding-window self-attention over the last `window` bytes (the current one included),
     residual, output zero-initialized. Windows by unfold: memory O(T x window), not O(T^2)."""
 
-    def __init__(self, d: int, heads: int, window: int):
+    def __init__(self, d: int, heads: int, window: int, pos: str = "bias"):
         super().__init__()
-        assert d % heads == 0
-        self.h, self.w, self.n = heads, window, nn.RMSNorm(d)
+        assert d % heads == 0 and pos in ("bias", "rope", "embed")
+        self.h, self.w, self.n, self.mode = heads, window, nn.RMSNorm(d), pos
         self.qkv = nn.Linear(d, 3 * d, bias=False)
-        self.pos = nn.Parameter(torch.zeros(heads, window))  # a learned bias per head and distance
+        self.pos = nn.Parameter(torch.zeros(heads, window))  # a learned bias per head and distance (mode bias)
+        self.rel = nn.Parameter(torch.randn(window, d // heads) * 0.02) if pos == "embed" else None
         self.o = nn.Linear(d, d, bias=False)
         nn.init.zeros_(self.o.weight)
 
@@ -363,10 +365,22 @@ class LocalByteAttention(nn.Module):
         B, T, C = x.shape
         H, W, dh = self.h, self.w, C // self.h
         q, k, v = self.qkv(self.n(x)).view(B, T, 3, H, dh).unbind(2)
+        if self.mode == "rope":  # rotate q and k by absolute position: their dot product sees only the distance
+            half = dh // 2
+            f = 1.0 / (10000 ** (torch.arange(half, device=x.device, dtype=torch.float32) / half))
+            ang = torch.arange(T, device=x.device, dtype=torch.float32)[:, None] * f[None]  # (T, half)
+            cos, sin = ang.cos()[None, :, None].to(q.dtype), ang.sin()[None, :, None].to(q.dtype)
+            rot = lambda t: torch.cat([t[..., :half] * cos - t[..., half:] * sin, t[..., :half] * sin + t[..., half:] * cos], -1)
+            q, k = rot(q), rot(k)
         pad = lambda t: F.pad(t, (0, 0, 0, 0, W - 1, 0))  # (B, T + W - 1, H, dh)
         kw = pad(k).unfold(1, W, 1)  # (B, T, H, dh, W): window position j = distance W - 1 - j
         vw = pad(v).unfold(1, W, 1)
-        sc = torch.einsum("bthd,bthdw->bthw", q, kw) / dh**0.5 + self.pos.flip(-1)[None, None]
+        sc = torch.einsum("bthd,bthdw->bthw", q, kw)
+        if self.mode == "embed":  # q . r_distance, r learned per distance
+            sc = sc + torch.einsum("bthd,wd->bthw", q, self.rel.flip(0).to(q.dtype))
+        sc = sc / dh**0.5
+        if self.mode == "bias":
+            sc = sc + self.pos.flip(-1)[None, None]
         valid = torch.arange(T, device=x.device)[:, None] + torch.arange(W, device=x.device)[None] >= W - 1
         sc = sc.masked_fill(~valid[None, :, None, :], float("-inf"))
         y = torch.einsum("bthw,bthdw->bthd", sc.softmax(-1), vw).reshape(B, T, C)
@@ -426,7 +440,8 @@ class SpaceHNet(nn.Module):
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
         self.stem = ShortConv(do, cfg.stem_conv) if cfg.stem_conv else None
-        self.byte_attn = LocalByteAttention(do, cfg.byte_attn_heads, cfg.byte_attn) if cfg.byte_attn else None
+        self.byte_attn = (LocalByteAttention(do, cfg.byte_attn_heads, cfg.byte_attn, cfg.byte_attn_pos)
+                          if cfg.byte_attn else None)  # fmt: skip
         self.encoder = self._outer_stack(cfg.n_enc)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
