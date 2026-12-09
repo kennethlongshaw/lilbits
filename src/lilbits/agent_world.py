@@ -796,7 +796,7 @@ def prose_corpus(n_per_task: int, levels=(0, 1, 2)) -> str:
     no answers), from the prose seeds at the trained levels (level 3 stays unseen)."""
     parts = []
     for lv in levels:
-        for p in problems("prose", lv, n_per_task):
+        for p in problems("prose", lv, n_per_task, tasks=LOGIC_TASKS):  # pretraining data as before the needle task
             parts.append(RULES[p.task])
             parts.append(prose(p))
     return "\n\n".join(parts)

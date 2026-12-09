@@ -53,6 +53,16 @@ class SpaceHNetConfig:
     # one pass).
     main_loops: int = 1
     main_mlp: int = 0  # the main network's SwiGLU hidden width (0: 8/3 x d_main, rounded to 8)
+    # recall_heads > 0: main block recall_layer (from 0; negative counts from the end) uses this many GDN heads
+    # instead of heads_main, i.e. larger heads and a larger state (d_main^2 / recall_heads) for associative recall.
+    # Torch only (the Rust engine assumes one head count per stack).
+    recall_heads: int = 0
+    recall_layer: int = -1
+    # patch_attn > 0: a causal softmax attention layer over patches (this many heads, no position encoding, output
+    # projection zero-initialized so it starts as the identity) inserted into the main stack before block
+    # patch_attn_pos: an exact path back to every earlier word. Torch only.
+    patch_attn: int = 0
+    patch_attn_pos: int = 4
     # patching="learned": H-Net's dynamic chunking instead of the space rule (torch only; the Rust engine and
     # SpaceHNetStream need patching="space"). A router on the encoder output, p_t = (1 - cos(W_q h_t, W_k h_{t-1})) / 2,
     # boundary where p_t >= 0.5 (still cut every max_patch bytes), H-Net's ratio loss pulling the boundary rate to
@@ -196,6 +206,32 @@ class GrassmannBlock(nn.Module):
         return x + self.mlp(self.n2(x)), state
 
 
+class PatchAttention(nn.Module):
+    """Pre-norm causal multi-head softmax attention over the patch sequence, residual. State: (keys, values) of the
+    earlier patches, (B, H, P, dh) each (None: nothing earlier)."""
+
+    def __init__(self, d: int, heads: int):
+        super().__init__()
+        assert d % heads == 0
+        self.h, self.n = heads, nn.RMSNorm(d)
+        self.qkv = nn.Linear(d, 3 * d, bias=False)
+        self.o = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.o.weight)
+
+    def forward(self, x: torch.Tensor, state=None):
+        B, T, C = x.shape
+        q, k, v = self.qkv(self.n(x)).view(B, T, 3, self.h, C // self.h).permute(2, 0, 3, 1, 4)
+        if state is not None and state[0] is not None:
+            k, v = torch.cat([state[0].to(k.dtype), k], 2), torch.cat([state[1].to(v.dtype), v], 2)
+        p0 = k.shape[2] - T
+        if p0 == 0:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        else:
+            mask = torch.arange(T, device=x.device)[:, None] + p0 >= torch.arange(p0 + T, device=x.device)[None]
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        return x + self.o(y.transpose(1, 2).reshape(B, T, C)), (k, v)
+
+
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
     states = states or [None] * len(blocks)
     new = []
@@ -222,6 +258,12 @@ class SpaceHNet(nn.Module):
             )
         elif cfg.main_mixer == "gdn":
             self.main = _gdn_stack(cfg.n_main, dm, cfg.heads_main, cfg.conv_size, cfg.main_mlp or None)
+            if cfg.patch_attn:
+                self.main.insert(cfg.patch_attn_pos, PatchAttention(dm, cfg.patch_attn))
+            if cfg.recall_heads:
+                lin = lambda i, o: nn.Linear(i, o, bias=False)
+                self.main[cfg.recall_layer] = StatefulBlock(dm, cfg.recall_heads, lin, "gdn", conv_size=cfg.conv_size,
+                                                            mlp_hidden=cfg.main_mlp or None)  # fmt: skip
         else:
             raise ValueError(f"main_mixer must be gdn or grassmann, not {cfg.main_mixer!r}")
         self.n_down = nn.RMSNorm(dm)
