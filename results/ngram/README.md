@@ -15,3 +15,17 @@ WikiText-103 test bpb, 8-head 10M recipe, equal steps:
 | full length | 9,401 | 1.389 (runs/par/h8) | **1.328 (-0.061)** |
 
 The largest single gain at 10M so far (bigger GDN state: 1.337; screen winners combined: 1.356).
+
+## Bigger table: all of WikiText train + Hermes train (262K unigrams, 1M bigrams; 81M table parameters)
+
+| model | WikiText test (full) | WikiText stage-1 eval | Hermes tool-call test | train bpb, last 1k steps |
+|---|---|---|---|---|
+| no table (runs/par/h8) | 1.389 | 1.454 | 0.762 | |
+| small table (32K + 64K, 64 MB of WikiText) | 1.328 | 1.405 | 0.664 | |
+| big table (runs/ngram/bigfull) | **1.326** | **1.393** | **0.596** | lowest by ~0.04 |
+
+On WikiText test the big table ties the small one (1.326 vs 1.328) even though its training loss is ~0.04 lower: most
+of the extra entries memorize training-text phrases that do not recur in the test articles. On the Hermes tool-call test
+split (unseen conversations) it gains a lot (0.596 vs 0.664 vs 0.762): tool-call text reuses the same phrases (field
+names, JSON structure), so a table built from that domain transfers. More entries pay where phrases repeat across
+documents; for open-domain prose, entry selection by predictiveness may matter more than count.
