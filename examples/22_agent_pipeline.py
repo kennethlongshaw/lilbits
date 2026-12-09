@@ -303,13 +303,19 @@ def cmd_ngram_build(a) -> dict:
     from lilbits.models.space_hnet import boundaries
 
     dev = ex20.device()
-    data = CorpusBytes("train", source=ex20.CORPUS).data.to(dev)
+    data = CorpusBytes("train", source=ex20.CORPUS).data.to(dev)[: a.max_mb << 20]
+    if a.tools:  # + the Hermes tool-calling train split (its test split stays unseen)
+        from lilbits import tool_corpus
+
+        tools = _bytes(tool_corpus.splits()[0], dev)
+        data = torch.cat([data, data.new_tensor([10]), tools])
     t = time.perf_counter()
     bfn = lambda z: boundaries(z, a.align, a.max_patch)
-    t1, t2 = build_tables(data, bfn, a.k1, a.k2, max_bytes=a.max_mb << 20)
+    t1, t2 = build_tables(data, bfn, a.k1, a.k2, max_bytes=len(data))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"t1": t1, "t2": t2, "align": a.align, "max_patch": a.max_patch}, a.out)
-    rec = {"out": a.out, "unigrams": len(t1.keys), "bigrams": len(t2.keys), "s": round(time.perf_counter() - t, 1),
+    rec = {"out": a.out, "corpus_mb": round(len(data) / 2**20, 1), "unigrams": len(t1.keys), "bigrams": len(t2.keys),
+           "s": round(time.perf_counter() - t, 1),
            "top_unigrams": [k[0].decode(errors="replace") for k in t1.keys[:10]],
            "top_bigrams": [" ".join(w.decode(errors="replace") for w in k) for k in t2.keys[:10]]}
     print(json.dumps(rec), flush=True)
@@ -1474,6 +1480,7 @@ def main() -> None:
     ng.add_argument("--k1", type=int, default=32768, help="unigram entries")
     ng.add_argument("--k2", type=int, default=65536, help="bigram entries")
     ng.add_argument("--max-mb", type=int, default=64, help="corpus bytes counted (MB)")
+    ng.add_argument("--tools", action="store_true", help="also count the Hermes tool-calling train split")
     ng.add_argument("--align", default="start")
     ng.add_argument("--max-patch", type=int, default=16)
     p = sub.add_parser("pretrain", help="stage 1")
