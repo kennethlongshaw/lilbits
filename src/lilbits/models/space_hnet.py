@@ -115,6 +115,7 @@ class SpaceHNetConfig:
     # start vector). The main step for patch p then has the whole of patch p's bytes to run in, alongside them on other
     # cores: decode latency ~ max(per-byte work, main step) instead of their sum.
     main_delay: int = 0
+    split_digits: bool = False  # space rule: each digit its own patch (align start only; torch only for now)
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -130,9 +131,11 @@ class SpaceHNetConfig:
     outer_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
 
 
-def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) -> torch.Tensor:
+def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16, split_digits: bool = False) -> torch.Tensor:
     """(B, T) bytes -> (B, T) bool: True where the main network takes a step. Position 0 always does.
-    Depends only on x_{<=t}, so a streaming decoder can decide it on the byte it was just given."""
+    Depends only on x_{<=t}, so a streaming decoder can decide it on the byte it was just given.
+    split_digits (align start): a patch also starts right after every digit, so each digit is its own patch
+    (still decided from earlier bytes only)."""
     sp = spacelike(x)
     b = torch.zeros_like(sp)
     if align == "end":  # first space-like byte after a non-space-like one
@@ -142,6 +145,11 @@ def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16) 
         b[:, 2:] &= ~sp[:, :-2]
     else:
         raise ValueError(f"align must be end or start, not {align!r}")
+    if split_digits:
+        if align != "start":
+            raise ValueError("split_digits needs align='start'")
+        xl = x.long()
+        b[:, 1:] |= (xl[:, :-1] >= 48) & (xl[:, :-1] <= 57)
     b[:, 0] = True
     return cap_patches(b, max_patch)
 
@@ -445,7 +453,7 @@ class SpaceHNet(nn.Module):
         return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.conv_size)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
-        return boundaries(x, self.cfg.align, self.cfg.max_patch)
+        return boundaries(x, self.cfg.align, self.cfg.max_patch, self.cfg.split_digits)
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
         """(B, T) bytes -> next-byte logits (B, T, 256), stats."""
