@@ -100,6 +100,9 @@ class SpaceHNetConfig:
     # patch_pool: the main network's input at a patch start also gets W_pool mean(encoder states of the previous
     # patch) (all before the boundary byte, so causal; W_pool zero-init: starts as the plain model). Torch only.
     patch_pool: bool = False
+    # pool_attn > 0 (with patch_pool): intra-word attention instead of the mean: pool_attn heads, each scoring every
+    # byte of the previous patch with a learned query (a softmax within the patch) over its channel group
+    pool_attn: int = 0
     # mtp > 0: training-only heads predicting bytes t+2 .. t+1+mtp from the decoder output (RMSNorm(W_k y) through the
     # tied embedding), loss weight mtp_weight; their gradient is added, the returned loss stays next-byte CE
     mtp: int = 0
@@ -451,6 +454,7 @@ class SpaceHNet(nn.Module):
             self.halt = nn.Linear(dm, 1)  # p(stop after this thought)
         self.copy = CopyHead(cfg.d_main, cfg.copy_dk, cfg.copy_shifts) if cfg.copy_head else None
         self.pool = None
+        self.pool_score = nn.Linear(do, cfg.pool_attn) if cfg.patch_pool and cfg.pool_attn else None
         if cfg.patch_pool:
             self.pool = nn.Linear(do, do, bias=False)
             nn.init.zeros_(self.pool.weight)
@@ -495,6 +499,16 @@ class SpaceHNet(nn.Module):
             tot = h.new_zeros(B, n, h.shape[-1]).scatter_add(1, idx, h)
             cnt = h.new_zeros(B, n, 1).scatter_add(1, pid[..., None], torch.ones_like(h[..., :1]))
             mean = tot / cnt.clamp_min(1)
+            if self.pool_score is not None:  # attention within each patch: segment softmax per head
+                H, d = self.cfg.pool_attn, h.shape[-1]
+                sc = self.pool_score(h).float()  # (B, T, H)
+                ih = pid[..., None].expand_as(sc)
+                mx = sc.new_full((B, n, H), float("-inf")).scatter_reduce(1, ih, sc, reduce="amax", include_self=True)
+                e = (sc - mx.gather(1, ih)).exp()
+                den = sc.new_zeros(B, n, H).scatter_add(1, ih, e)
+                w = (e / den.gather(1, ih).clamp_min(1e-9)).to(h.dtype)  # (B, T, H)
+                wh = (h.view(B, T, H, d // H) * w[..., None]).view(B, T, d)
+                mean = h.new_zeros(B, n, d).scatter_add(1, idx, wh)
             hb = hb + self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
         u = self.up(self.n_up(hb))
         Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
