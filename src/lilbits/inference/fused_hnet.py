@@ -63,7 +63,7 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
             getattr(c, "copy_head", False) or getattr(c, "split_digits", False) or \
             getattr(c, "split_punct", False) or getattr(c, "split_case", False) or \
             getattr(c, "pool_attn", 0) or getattr(c, "stem_conv", 0) or getattr(c, "outer_conv", 0) or \
-            getattr(c, "byte_attn", 0) or getattr(c, "ngram_table", ""):
+            getattr(c, "byte_attn", 0):
         raise ValueError("the engine assumes one head count per stack: recall_heads is torch only")
     if getattr(c, "patching", "space") != "space" or getattr(c, "inner_layers", 0):
         raise ValueError("the engine decides patches by the space rule: patching='learned' is torch only")
@@ -95,6 +95,19 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
         if c.main_delay != 1:
             raise ValueError("the engine runs main_delay 0 or 1")
         out["delay_start"] = sd["delay_start"].astype(np.float32)
+    if getattr(c, "ngram_table", ""):  # word n-gram memory: keys, ids, embeddings, projection, gate (f32)
+        from lilbits.models.ngram import _MULT, _PAIR, _to_signed
+
+        ng = model.ngram
+        for i in (1, 2):
+            out[f"ng_k{i}"] = getattr(ng, f"k{i}_sorted").cpu().numpy().astype(np.int64)
+            out[f"ng_id{i}"] = getattr(ng, f"k{i}_ids").cpu().numpy().astype(np.int64)
+            out[f"ng_e{i}"] = sd[f"ngram.e{i}.weight"].astype(np.float32)
+        out["ng_proj"] = sd["ngram.proj.weight"].astype(np.float32)
+        out["ng_gate_w"] = (sd["ngram.gate.weight"][0] * sd["ngram.n.weight"]).astype(np.float32)
+        out["ng_gate_b"] = sd["ngram.gate.bias"].astype(np.float32).reshape(1)
+        out["ng_mult"] = np.array(_MULT, np.int64)
+        out["ng_pair"] = np.array([_to_signed(_PAIR)], np.int64)
     out["hmeta"] = np.array([ALIGN[c.align], c.max_patch, FMT[fmt]], np.int64)
     return out
 
@@ -119,6 +132,26 @@ class _HModel(C.Structure):
         ("outer_threads", C.c_int),
         ("delay_start", C.c_void_p),
         ("ranges", C.c_int),
+        ("ngram", C.c_void_p),
+    ]
+
+
+class _NgramC(C.Structure):
+    _fields_ = [
+        ("k1", C.c_void_p),
+        ("id1", C.c_void_p),
+        ("n1", C.c_int64),
+        ("e1", C.c_void_p),
+        ("k2", C.c_void_p),
+        ("id2", C.c_void_p),
+        ("n2", C.c_int64),
+        ("e2", C.c_void_p),
+        ("d_emb", C.c_int),
+        ("proj", C.c_void_p),
+        ("gate_w", C.c_void_p),
+        ("gate_b", C.c_float),
+        ("mult", C.c_void_p),
+        ("pair", C.c_int64),
     ]
 
 
@@ -139,6 +172,8 @@ def _bind_hnet(lib: C.CDLL) -> C.CDLL:
     lib.hnet_set_threads.restype = None
     lib.hnet_set_think.argtypes = [m, C.c_int]
     lib.hnet_set_think.restype = None
+    lib.hnet_set_ngram.argtypes = [m, C.c_void_p]
+    lib.hnet_set_ngram.restype = None
     f32, i32 = fp(np.float32), fp(np.int32)
     lib.hnet_forward.argtypes = [m, i32, C.c_int, f32, f32, i32, f32, C.c_int, f32, C.c_int]
     lib.hnet_forward.restype = C.c_long
@@ -213,7 +248,17 @@ class FusedHNet:
             max(1, outer_threads),
             None,
             max(1, ranges),
+            None,
         )
+        if "ng_k1" in self.arr:  # word n-gram memory (lilbits.models.ngram)
+            a = self.arr
+            self._ng = _NgramC(
+                a["ng_k1"].ctypes.data, a["ng_id1"].ctypes.data, len(a["ng_k1"]), a["ng_e1"].ctypes.data,
+                a["ng_k2"].ctypes.data, a["ng_id2"].ctypes.data, len(a["ng_k2"]), a["ng_e2"].ctypes.data,
+                int(a["ng_e1"].shape[1]), a["ng_proj"].ctypes.data, a["ng_gate_w"].ctypes.data,
+                float(a["ng_gate_b"][0]), a["ng_mult"].ctypes.data, int(a["ng_pair"][0]),
+            )  # fmt: skip
+            self.lib.hnet_set_ngram(C.byref(self.m), C.cast(C.pointer(self._ng), C.c_void_p))
         if "delay_start" in self.arr:
             self.lib.hnet_set_delay(C.byref(self.m), self.arr["delay_start"].ctypes.data)
         self.block = block

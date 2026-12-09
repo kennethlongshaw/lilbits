@@ -33,6 +33,8 @@ LEVELS = ("logic", "logic1", "logic2", "logic3")  # L0 .. L3
 TASKS = ("knights_knaves", "circuit_logic", "mini_sudoku", "course_schedule", "needle_haystack")
 # the four logic tasks every run before 2026-12-09 trained on (needle_haystack was added after them: same seeds)
 LOGIC_TASKS = TASKS[:4]
+if __import__("os").environ.get("LILBITS_TASKS") == "logic":  # the four logic tasks only (runs before the needle task)
+    TASKS = LOGIC_TASKS
 SEED = {"prose": 100, "train": 200, "test": 300}  # disjoint generator seeds per use (x 1000 + level x 10 + task)
 
 

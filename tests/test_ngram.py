@@ -44,3 +44,30 @@ def test_edit_adds_a_matching_entry():
     t2.remove((b"zebra", b"crossing"))
     m.sync()
     assert m._lookup(key, m.k2_sorted, m.k2_ids).item() == 0
+
+
+def test_engine_matches_torch_with_ngram_memory(tmp_path):
+    """The Rust engine's n-gram lookup (word hashing per byte, exact-key search, gate, projection) gives the torch
+    logits, also across separate prefill calls (the word state is carried in zd)."""
+    import numpy as np
+
+    from lilbits.inference import fused_hnet
+    from lilbits.models.space_hnet import SpaceHNet, SpaceHNetConfig
+
+    _, bfn, _, _ = _setup()
+    t1, t2 = build_tables(torch.tensor(list(TXT), dtype=torch.uint8), bfn, 20, 20, chunk=500)
+    path = tmp_path / "t.pt"
+    torch.save({"t1": t1, "t2": t2}, path)
+    torch.manual_seed(3)
+    m = SpaceHNet(SpaceHNetConfig(d_outer=64, d_main=96, heads_outer=2, heads_main=3, n_enc=1, n_main=2, n_dec=1,
+                                  align="start", max_patch=8, conv_size=4, ngram_table=str(path), ngram_dim=8))  # fmt: skip
+    torch.nn.init.normal_(m.ngram.proj.weight, std=0.3)
+    m.eval()
+    x = torch.tensor([list(TXT[:400])])
+    want = m(x)[0][0].detach().numpy()
+    arr = fused_hnet.export(m, "f32")
+    lm = fused_hnet.FusedHNet(arr)
+    assert np.abs(lm.logits_all(x[0].numpy()) - want).max() < 1e-3
+    lm.reset()
+    got = np.concatenate([lm.logits_all(x[0, :137].numpy()), lm.logits_all(x[0, 137:].numpy())])
+    assert np.abs(got - want).max() < 1e-3

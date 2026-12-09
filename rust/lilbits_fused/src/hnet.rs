@@ -22,6 +22,79 @@
 
 use super::*;
 
+/// Exact-key word n-gram memory (lilbits.models.ngram): sorted key hashes with their ids, embeddings (row 0 = none),
+/// the projection to the main width and the gate (its RMSNorm gain folded in), and the hash multipliers.
+#[repr(C)]
+pub struct NgramC {
+    k1: *const i64,
+    id1: *const i64,
+    n1: i64,
+    e1: *const f32,
+    k2: *const i64,
+    id2: *const i64,
+    n2: i64,
+    e2: *const f32,
+    d_emb: i32,
+    /// (d_main, 2 d_emb) row-major
+    proj: *const f32,
+    gate_w: *const f32,
+    gate_b: f32,
+    /// 64 per-position multipliers and the pair multiplier
+    mult: *const i64,
+    pair: i64,
+}
+
+pub struct NgramV<'a> {
+    k1: &'a [i64],
+    id1: &'a [i64],
+    e1: &'a [f32],
+    k2: &'a [i64],
+    id2: &'a [i64],
+    e2: &'a [f32],
+    de: usize,
+    proj: &'a [f32],
+    gate_w: &'a [f32],
+    gate_b: f32,
+    mult: &'a [i64],
+    pair: i64,
+}
+
+impl NgramV<'_> {
+    fn lookup(keys: &[i64], ids: &[i64], h: i64) -> usize {
+        match keys.binary_search(&h) {
+            Ok(i) => ids[i] as usize,
+            Err(_) => 0,
+        }
+    }
+
+    /// (unigram id, bigram id) for the words before a patch: w_{-1} = p1, w_{-2} = p2 (0 = no word)
+    fn ids(&self, p2: i64, p1: i64) -> (usize, usize) {
+        let u = if p1 != 0 { Self::lookup(self.k1, self.id1, p1) } else { 0 };
+        let pair = p2.wrapping_mul(self.pair).wrapping_add(p1).wrapping_add(1);
+        let b = if p1 != 0 && p2 != 0 { Self::lookup(self.k2, self.id2, pair) } else { 0 };
+        (u, b)
+    }
+
+    /// x (d_main) += sigmoid(gate . rms(x) + b) * proj [e1[u]; e2[b]]
+    fn apply(&self, x: &mut [f32], u: usize, b: usize, eps: f32) {
+        let de = self.de;
+        let (e1, e2) = (&self.e1[u * de..(u + 1) * de], &self.e2[b * de..(b + 1) * de]);
+        let dm = self.gate_w.len();
+        let ss: f32 = x[..dm].iter().map(|v| v * v).sum();
+        let r = 1.0 / (ss / dm as f32 + eps).sqrt();
+        let g: f32 = self.gate_w.iter().zip(&x[..dm]).map(|(w, v)| w * v).sum::<f32>() * r + self.gate_b;
+        let g = 1.0 / (1.0 + (-g).exp());
+        for (j, xj) in x[..dm].iter_mut().enumerate() {
+            let row = &self.proj[j * 2 * de..(j + 1) * 2 * de];
+            let mut acc = 0f32;
+            for k in 0..de {
+                acc += row[k] * e1[k] + row[de + k] * e2[k];
+            }
+            *xj += g * acc;
+        }
+    }
+}
+
 #[repr(C)]
 pub struct HModel {
     enc: Model,
@@ -48,6 +121,8 @@ pub struct HModel {
     delay_start: *const f32,
     /// prefill: split each block's rows into this many ranges, one thread each (`stack_ranges`); <= 1 = off
     ranges: i32,
+    /// word n-gram memory, null = none
+    ngram: *const NgramC,
 }
 
 impl Mat {
@@ -64,6 +139,10 @@ impl HModel {
     pub fn set_threads(&mut self, main: i32, outer: i32) {
         self.threads = main.max(1);
         self.outer_threads = outer.max(1);
+    }
+
+    pub fn set_ngram(&mut self, ng: *const NgramC) {
+        self.ngram = ng;
     }
 
     pub fn set_ranges(&mut self, n: i32) {
@@ -107,6 +186,7 @@ impl HModel {
             outer_threads: 1,
             delay_start: core::ptr::null(),
             ranges: 1,
+            ngram: core::ptr::null(),
         }
     }
 }
@@ -128,6 +208,7 @@ pub struct HModelV<'a> {
     pub nth_outer: usize,
     pub delay_start: Option<&'a [f32]>,
     pub nr: usize,
+    pub ngram: Option<NgramV<'a>>,
 }
 
 /// Layers-only view: emb / head of `m` are not read (the encoder's are used).
@@ -175,6 +256,28 @@ unsafe fn view<'a>(m: &'a HModel) -> HModelV<'a> {
         },
         nth_outer: (m.outer_threads.max(1) as usize).min(m.enc.h.max(1) as usize),
         nr: m.ranges.max(1) as usize,
+        ngram: if m.ngram.is_null() {
+            None
+        } else {
+            let g = unsafe { &*m.ngram };
+            let dm = m.main.d as usize;
+            unsafe {
+                Some(NgramV {
+                    k1: core::slice::from_raw_parts(g.k1, g.n1 as usize),
+                    id1: core::slice::from_raw_parts(g.id1, g.n1 as usize),
+                    e1: core::slice::from_raw_parts(g.e1, (g.n1 as usize + 1) * g.d_emb as usize),
+                    k2: core::slice::from_raw_parts(g.k2, g.n2 as usize),
+                    id2: core::slice::from_raw_parts(g.id2, g.n2 as usize),
+                    e2: core::slice::from_raw_parts(g.e2, (g.n2 as usize + 1) * g.d_emb as usize),
+                    de: g.d_emb as usize,
+                    proj: core::slice::from_raw_parts(g.proj, dm * 2 * g.d_emb as usize),
+                    gate_w: core::slice::from_raw_parts(g.gate_w, dm),
+                    gate_b: g.gate_b,
+                    mult: core::slice::from_raw_parts(g.mult, 64),
+                    pair: g.pair,
+                })
+            }
+        },
         halt: if m.halt_w.is_null() {
             None
         } else {
@@ -195,7 +298,19 @@ pub fn hnet_zd_len(m: &HModelV) -> usize {
     if m.delay_start.is_some() {
         n += m.enc.dp + 1; // the latest patch's main output, waiting for the next patch; has-one flag
     }
+    if m.ngram.is_some() {
+        n += 8; // n-gram word state: current word hash, its core length, the two previous words (i64 bit patterns)
+    }
     n
+}
+
+fn get_i64(z: &[f32], i: usize) -> i64 {
+    ((z[2 * i].to_bits() as u64) | ((z[2 * i + 1].to_bits() as u64) << 32)) as i64
+}
+
+fn put_i64(z: &mut [f32], i: usize, v: i64) {
+    z[2 * i] = f32::from_bits(v as u64 as u32);
+    z[2 * i + 1] = f32::from_bits(((v as u64) >> 32) as u32);
 }
 
 pub fn hnet_state_len(m: &HModelV) -> usize {
@@ -279,7 +394,9 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
     let (nm, _) = w.split_at_mut(bt_max * pm);
     let (zd_row, rest_zd) = r.zd.split_at_mut(po);
     let (pacc, rest_zd) = rest_zd.split_at_mut(if m.pool.is_some() { po + 1 } else { 0 });
-    let (tacc, dacc) = rest_zd.split_at_mut(if m.think.is_some() { pm + 1 } else { 0 });
+    let (tacc, rest_zd) = rest_zd.split_at_mut(if m.think.is_some() { pm + 1 } else { 0 });
+    let (dacc, ngz) = rest_zd.split_at_mut(if m.delay_start.is_some() { po + 1 } else { 0 });
+    let mut ng_ids: Vec<(usize, usize)> = Vec::new();
     let tt = r.toks.len();
     let mut rows = Vec::with_capacity(bt_max);
     let mut t0 = 0;
@@ -306,8 +423,31 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
         }
         // main stack on the block's boundary rows
         rows.clear();
+        ng_ids.clear();
         for t in 0..bt {
             let b = is_boundary(m, r.toks[t0 + t], r.bst);
+            if let Some(ng) = &m.ngram {
+                // word state: at a boundary the current word is complete; then this byte joins the next word
+                let (mut cur, mut pos, mut p1, mut p2) = (get_i64(ngz, 0), get_i64(ngz, 1), get_i64(ngz, 2), get_i64(ngz, 3));
+                if b {
+                    p2 = p1;
+                    p1 = cur;
+                    cur = 0;
+                    pos = 0;
+                    ng_ids.push(ng.ids(p2, p1));
+                }
+                let byte = r.toks[t0 + t];
+                let core = (48..=57).contains(&byte) || (65..=90).contains(&byte) || (97..=122).contains(&byte)
+                    || (0x80..0xC0).contains(&byte);
+                if core {
+                    cur = cur.wrapping_add(((byte as i64) + 1).wrapping_mul(ng.mult[(pos as usize).min(63)]));
+                    pos += 1;
+                }
+                put_i64(ngz, 0, cur);
+                put_i64(ngz, 1, pos);
+                put_i64(ngz, 2, p1);
+                put_i64(ngz, 3, p2);
+            }
             if m.pool.is_some() {
                 // pacc = [sum of h over the current patch (po) | count]; at a boundary its mean goes to row nb of yb
                 let (sum, cnt) = pacc.split_at_mut(po);
@@ -359,6 +499,11 @@ fn hnet_impl<S: Simd>(simd: S, m: &HModelV, r: &mut HRun) {
                 cols: d,
             };
             matmul(simd, &m.up, inp, xm, pm, false, m.nth);
+            if let Some(ng) = &m.ngram {
+                for (i, &(u, b)) in ng_ids.iter().enumerate() {
+                    ng.apply(&mut xm[i * pm..(i + 1) * pm], u, b, mn.eps);
+                }
+            }
             if nb == 1 && m.nth > 1 {
                 stack_step_lockstep(simd, mn, &mut xm[..pm], sm, m.nth); // one pool hand-off for the stack
             } else if let Some(nr) = ranges_for(m, nb) {
@@ -543,6 +688,15 @@ pub unsafe extern "C" fn hnet_set_think(m: *mut HModel, k: i32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hnet_set_ranges(m: *mut HModel, n: i32) {
     unsafe { (*m).set_ranges(n) };
+}
+
+/// Word n-gram memory (null = none); call before sizing zd (hnet_zd_floats grows by 8).
+///
+/// # Safety
+/// As `hnet_work_floats`; `ng` and every array it points to outlive the model's use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hnet_set_ngram(m: *mut HModel, ng: *const NgramC) {
+    unsafe { (*m).set_ngram(ng) };
 }
 
 /// # Safety
