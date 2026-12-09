@@ -65,7 +65,9 @@ def problems(use: str, level: int, n_per_task: int, block: int = 0, tasks: tuple
     """n_per_task problems per task at one level. `use` picks the seed range (prose / train / test); `block` gives
     fresh disjoint batches for the same use (stage 4 draws a new block every step)."""
     out = []
-    for t_i, task in enumerate(tasks):
+    for task in tasks:
+        # a task's seed index is fixed (its place in WIDE_TASKS or TASKS), whatever subset `tasks` is
+        t_i = WIDE_TASKS.index(task) if task in WIDE_TASKS else TASKS.index(task)
         seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block + (100_000 * t_i if t_i >= len(LOGIC_TASKS) else 0)
         ds = _make(task, level, n_per_task, seed)
         for i in range(len(ds)):

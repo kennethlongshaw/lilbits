@@ -895,7 +895,7 @@ def cmd_think(a) -> dict:
     assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
     if a.no_think:  # any architecture (2-stage, Grassmann, ...): plain direct-answer SFT, the effort "off" eval only
         a.think_ks, a.efforts, a.trace = [0], ["off"], False
-    tasks = W.WIDE_TASKS if a.tasks == "wide" else W.TASKS
+    tasks = {"wide": W.WIDE_TASKS, "needle": ("needle_haystack",)}.get(a.tasks, W.TASKS)
     model = model.to(dev).train()
     hp = {**S3, "steps": a.steps or S3["steps"], "think_ks": tuple(a.think_ks), "bf16": True}
     if a.seed is not None:
@@ -1403,7 +1403,8 @@ def main() -> None:
     th.add_argument("--trace", action="store_true", help="thoughts supervised to decode the worked trace + halt head")
     th.add_argument("--no-think", action="store_true", help="no thinking parts (any architecture): SFT + off eval")
     th.add_argument("--seed", type=int, help="SFT seed (batch order), default S3's")
-    th.add_argument("--tasks", choices=("world", "wide"), default="world", help="wide: the 14-task benchmark")
+    th.add_argument("--tasks", choices=("world", "wide", "needle"), default="world",
+                    help="wide: the 14-task benchmark; needle: needle_haystack only")
     f = sub.add_parser("sft", help="stage 3")
     f.add_argument("src", nargs="?")
     f.add_argument("out")
