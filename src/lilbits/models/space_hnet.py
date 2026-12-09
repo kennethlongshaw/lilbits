@@ -81,6 +81,10 @@ class SpaceHNetConfig:
     loglin_attn: int = 0
     loglin_pos: int = 4
     loglin_levels: int = 16
+    # ngram_table: path of an exact-key word n-gram table (lilbits.models.ngram.build_tables, saved by
+    # 22_agent_pipeline.py ngram-build); its learned embeddings (ngram_dim) are added, gated, to the main input
+    ngram_table: str = ""
+    ngram_dim: int = 64
     copy_head: bool = False
     copy_dk: int = 64
     copy_shifts: int = 8
@@ -503,6 +507,12 @@ class SpaceHNet(nn.Module):
             self.think_emb = nn.Parameter(torch.randn(dm) * 0.02)
             self.halt = nn.Linear(dm, 1)  # p(stop after this thought)
         self.copy = CopyHead(cfg.d_main, cfg.copy_dk, cfg.copy_shifts) if cfg.copy_head else None
+        self.ngram = None
+        if cfg.ngram_table:
+            from lilbits.models.ngram import NgramMemory
+
+            tb = torch.load(cfg.ngram_table, weights_only=False)
+            self.ngram = NgramMemory(tb["t1"], tb["t2"], cfg.d_main, cfg.ngram_dim)
         self.pool = None
         self.pool_score = nn.Linear(do, cfg.pool_attn) if cfg.patch_pool and cfg.pool_attn else None
         if cfg.patch_pool:
@@ -568,6 +578,10 @@ class SpaceHNet(nn.Module):
             pooled = self.pool(F.pad(mean, (0, 0, 1, 0))[:, :n])
             hb = pooled if self.cfg.pool_replace else hb + pooled
         u = self.up(self.n_up(hb))
+        if self.ngram is not None:  # + gated n-gram memory of the words just completed
+            from lilbits.models.ngram import patch_word_hashes
+
+            u = self.ngram(u, patch_word_hashes(x, pid, n))
         Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
         K = (int(Kv.max()) if B else 0) if torch.is_tensor(Kv) else int(Kv)  # an int needs no device sync
         Kv = Kv.to(x.device) if torch.is_tensor(Kv) else torch.full((B,), K, device=x.device)

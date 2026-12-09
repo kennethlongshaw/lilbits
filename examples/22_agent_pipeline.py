@@ -163,7 +163,8 @@ def make_opt(model, hp: dict):
     # the thought recurrence (think_proj) and the halt head stay on AdamW: full-size Muon steps on a fresh matrix that
     # is applied up to K times in a row destabilize SFT (small test: loss 5.5 vs 1.2 after 60 steps)
     mu = [q for n, q in model.named_parameters()
-          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b") and not n.startswith(("think_proj", "halt"))]
+          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b", "e1", "e2")
+          and not n.startswith(("think_proj", "halt"))]  # n-gram tables (ngram.e1 / e2) are lookups: AdamW
     ids = {id(q) for q in mu}
     rest = [q for q in model.parameters() if id(q) not in ids]
     return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp.get("muon_wd", hp["wd"]), compile_ns=bool(hp.get("compile")),
@@ -293,6 +294,26 @@ def lm_eval(model, d: dict, positions=POSITIONS) -> dict:
             "bpb_world_prose": bpb_on(model, d["prose_test"], dev),
             "by_position_wikitext": bpb_by_position(model, d["wiki_test"], dev, positions=positions),
             "by_position_world_prose": bpb_by_position(model, d["prose_test"], dev, positions=positions)}  # fmt: skip
+
+
+def cmd_ngram_build(a) -> dict:
+    """Build the exact-key word unigram / bigram tables (lilbits.models.ngram) from the first --max-mb of the WikiText
+    train bytes with the model's space rule, and save them for SpaceHNetConfig.ngram_table."""
+    from lilbits.models.ngram import build_tables
+    from lilbits.models.space_hnet import boundaries
+
+    dev = ex20.device()
+    data = CorpusBytes("train", source=ex20.CORPUS).data.to(dev)
+    t = time.perf_counter()
+    bfn = lambda z: boundaries(z, a.align, a.max_patch)
+    t1, t2 = build_tables(data, bfn, a.k1, a.k2, max_bytes=a.max_mb << 20)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"t1": t1, "t2": t2, "align": a.align, "max_patch": a.max_patch}, a.out)
+    rec = {"out": a.out, "unigrams": len(t1.keys), "bigrams": len(t2.keys), "s": round(time.perf_counter() - t, 1),
+           "top_unigrams": [k[0].decode(errors="replace") for k in t1.keys[:10]],
+           "top_bigrams": [" ".join(w.decode(errors="replace") for w in k) for k in t2.keys[:10]]}
+    print(json.dumps(rec), flush=True)
+    return rec
 
 
 def cmd_pretrain(a) -> dict:
@@ -1448,6 +1469,13 @@ def cmd_summary(a) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    ng = sub.add_parser("ngram-build", help="exact-key word n-gram tables for SpaceHNetConfig.ngram_table")
+    ng.add_argument("out")
+    ng.add_argument("--k1", type=int, default=32768, help="unigram entries")
+    ng.add_argument("--k2", type=int, default=65536, help="bigram entries")
+    ng.add_argument("--max-mb", type=int, default=64, help="corpus bytes counted (MB)")
+    ng.add_argument("--align", default="start")
+    ng.add_argument("--max-patch", type=int, default=16)
     p = sub.add_parser("pretrain", help="stage 1")
     p.add_argument("out")
     p.add_argument("--steps", type=int, default=0, help="default: 100 bytes per parameter")
@@ -1575,7 +1603,7 @@ def main() -> None:
     if a.cmd == "eval":
         report_agent(a.ckpt, Path(a.ckpt).stem)
         return
-    cmds = {"pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "think": cmd_think, "grpo": cmd_grpo,
+    cmds = {"ngram-build": cmd_ngram_build, "pretrain": cmd_pretrain, "midtrain": cmd_midtrain, "sft": cmd_sft, "think": cmd_think, "grpo": cmd_grpo,
             "compare": cmd_compare, "pipeline": cmd_pipeline, "summary": cmd_summary, "grow": cmd_grow,
             "perturb": cmd_perturb, "widen": cmd_widen, "testbpb": cmd_testbpb, "tune": cmd_tune}  # fmt: skip
     cmds[a.cmd](a)
