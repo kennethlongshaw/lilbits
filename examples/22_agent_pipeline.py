@@ -1463,7 +1463,7 @@ def main() -> None:
     p.add_argument("--patching", choices=("space", "learned"), default="space",
                    help="learned: H-Net dynamic chunking (router + ratio loss + smoothing) instead of the space rule")
     p.add_argument("--ratio-weight", type=float, default=0, help="with --patching learned (default 0.03)")
-    p.add_argument("--set", nargs="*", help="model config overrides, e.g. n_enc=2 align=end max_patch=12")
+    p.add_argument("--set", nargs="*", action="extend", help="model config overrides, e.g. n_enc=2 align=end max_patch=12 (repeatable)")
     p.add_argument("--warmup", type=float, default=0, help="warmup fraction of steps (default 0.05)")
     p.add_argument("--think-pretrain", type=int, nargs="+", help="thought counts sampled per micro-batch, e.g. 0 4 8")
     p.add_argument("--muon-wd", type=float, default=None, help="weight decay on the Muon matrices (default --wd)")
