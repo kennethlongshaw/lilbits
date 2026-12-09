@@ -85,6 +85,10 @@ class SpaceHNetConfig:
     # 22_agent_pipeline.py ngram-build); its learned embeddings (ngram_dim) are added, gated, to the main input
     ngram_table: str = ""
     ngram_dim: int = 64
+    # fact_memory: a gated input for text-encoded memory values. Each forward, if `fact_fn` is set, it is called with
+    # (bytes, patch ids, patch count) and returns (B, n, d_main) value vectors (zero where no entry matches) that are
+    # projected and added to the main input (examples/24_fact_memory.py). Torch only.
+    fact_memory: bool = False
     copy_head: bool = False
     copy_dk: int = 64
     copy_shifts: int = 8
@@ -507,6 +511,13 @@ class SpaceHNet(nn.Module):
             self.think_emb = nn.Parameter(torch.randn(dm) * 0.02)
             self.halt = nn.Linear(dm, 1)  # p(stop after this thought)
         self.copy = CopyHead(cfg.d_main, cfg.copy_dk, cfg.copy_shifts) if cfg.copy_head else None
+        self.fact_fn = None
+        self.fact_n = self.fact_proj = self.fact_gate = None
+        if cfg.fact_memory:
+            self.fact_n = nn.RMSNorm(cfg.d_main)
+            self.fact_proj = nn.Linear(cfg.d_main, cfg.d_main, bias=False)
+            nn.init.zeros_(self.fact_proj.weight)
+            self.fact_gate = nn.Linear(cfg.d_main, 1)
         self.ngram = None
         if cfg.ngram_table:
             from lilbits.models.ngram import NgramMemory
@@ -582,6 +593,9 @@ class SpaceHNet(nn.Module):
             from lilbits.models.ngram import patch_word_hashes
 
             u = self.ngram(u, patch_word_hashes(x, pid, n))
+        if self.fact_proj is not None and self.fact_fn is not None:  # + gated memory values (text-encoded)
+            v = self.fact_fn(x, pid, n).to(u.dtype)
+            u = u + torch.sigmoid(self.fact_gate(self.fact_n(u))) * self.fact_proj(v)
         Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
         K = (int(Kv.max()) if B else 0) if torch.is_tensor(Kv) else int(Kv)  # an int needs no device sync
         Kv = Kv.to(x.device) if torch.is_tensor(Kv) else torch.full((B,), K, device=x.device)
