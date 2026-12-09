@@ -100,3 +100,25 @@ def test_general_tools(probs):
         assert W.CALL in data.decode() and any(mask)
     assert W.run_tool(probs[0], "calc 1+2*3", "") == "7" and W.run_tool(probs[0], "calc __import__", "") == "bad format"
     assert W.run_tool(probs[0], "fly away", "") == "unknown tool"
+
+
+def test_ledger_keeps_sft_grpo_and_test_apart(tmp_path):
+    """A GRPO guard drops its parent's SFT problems and test problems; a later SFT guard drops the GRPO ones; a
+    ledger with a problem in both is refused."""
+    sft_probs = W.problems("train", 0, 3)
+    parent = tmp_path / "s3b.pt"
+    W.save_ledger(str(parent), {"sft": {W.qkey(p) for p in sft_probs}, "grpo": set()})
+    g = W.Guard("grpo", str(parent))
+    test0 = list(W.test_set(0))[:2]
+    fresh = W.problems("train", 0, 3, block=100)
+    kept = g(sft_probs + test0 + fresh)
+    assert kept == [p for p in fresh if W.qkey(p) not in g.block]
+    assert all(W.qkey(p) not in {W.qkey(q) for q in sft_probs + test0} for p in kept)
+    child = tmp_path / "s4.pt"
+    g.save(str(child))
+    s2 = W.Guard("sft", str(child))
+    assert s2(kept) == [] and len(s2(sft_probs)) == len(sft_probs)
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        W.save_ledger(str(tmp_path / "bad.pt"), {"sft": {"a"}, "grpo": {"a"}})

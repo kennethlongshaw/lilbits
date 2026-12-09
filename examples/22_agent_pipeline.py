@@ -704,13 +704,14 @@ def cmd_sft(a) -> dict:
     if getattr(a, "wrong_first", None) is not None:
         hp["wrong_first"] = a.wrong_first
     rng = random.Random(hp["seed"])
+    guard = W.Guard("sft", None if a.scratch else a.src)  # never a GRPO or test problem
     t = time.perf_counter()
     if getattr(a, "worked", False):  # the first version: worked-solution episodes (task skill taught by SFT)
         levels = [[W.episode(p, rng, wrong_first=rng.random() < hp["wrong_first"])
-                   for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+                   for p in guard(W.problems("train", lv, hp["n_per_task"]))] for lv in range(3)]  # fmt: skip
     elif a.kind == "general":  # 3a: instructions + general tools (count, calc, line), half each
         levels = [[W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
-                   for p in W.problems("train", lv, hp["n_per_task"])] for lv in range(3)]  # fmt: skip
+                   for p in guard(W.problems("train", lv, hp["n_per_task"]))] for lv in range(3)]  # fmt: skip
         if trace:
             levels = [[(*e, []) for e in lvl] for lvl in levels]
     else:  # 3b: the explicit task tool `check`, with 20% of 3a's episodes replayed
@@ -728,7 +729,7 @@ def cmd_sft(a) -> dict:
             e = W.instruct_episode(p, rng) if rng.random() < 0.5 else W.general_tool_episode(p, rng)
             return (*e, []) if trace else e
 
-        levels = [[ep(p) for p in W.problems("train", lv, hp["n_per_task"], block=1)] for lv in range(3)]
+        levels = [[ep(p) for p in guard(W.problems("train", lv, hp["n_per_task"], block=1))] for lv in range(3)]
     hp["kind"] = "worked" if getattr(a, "worked", False) else a.kind
     if getattr(a, "self_fix", None):  # self-correction episodes from that model's own failed first attempts
         import numpy as np  # noqa: F401
@@ -737,7 +738,7 @@ def cmd_sft(a) -> dict:
         engine(a.self_fix)  # writes the W8A8 export
         npz = str(Path(a.self_fix).with_suffix(".w8a8.npz"))
         for lv in range(3):
-            probs = W.problems("train", lv, hp["n_per_task"] // 2, block=2)
+            probs = guard(W.problems("train", lv, hp["n_per_task"] // 2, block=2))
             fails = W.failed_attempts(npz, fck["cfg"], probs)
             levels[lv] += [W.fix_episode(p, work, wit) for p, work, wit in fails]
             print(f"  L{lv}: {len(fails)} failed first attempts of {len(probs)} -> self-fix episodes", flush=True)
@@ -751,6 +752,7 @@ def cmd_sft(a) -> dict:
     cfg = {**cfg, "sft": {**{k: v for k, v in hp.items() if k != "loss_fn"}, **rec, "data_s": data_s, "from": src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
+    guard.save(a.out)
     print(json.dumps({"stage": 3, "out": a.out, "wall_s": rec["wall_s"], "gpu_kj": rec["gpu_energy_kj"]}), flush=True)
     report_agent(a.out, "stage 3")
     return rec
@@ -901,13 +903,14 @@ def cmd_think(a) -> dict:
         torch.manual_seed(a.seed)
     torch.cuda.set_per_process_memory_fraction(0.75)
     rng = random.Random(hp["seed"])
+    guard = W.Guard("sft", a.src)  # never a GRPO or test problem
     if a.trace:  # thoughts = the worked trace, one word each, decodable; halt after the last; answer after them
         hp.pop("think_ks")
         hp["loss_fn"], hp["trace"] = trace_think_loss, True
-        levels = [[(*answer_episode(p), thought_words(p)) for p in W.problems("train", lv, a.n_per_task, block=1)]
-                  for lv in range(3)]  # fmt: skip
+        levels = [[(*answer_episode(p), thought_words(p))
+                   for p in guard(W.problems("train", lv, a.n_per_task, block=1))] for lv in range(3)]  # fmt: skip
     else:
-        levels = [[answer_episode(p) for p in W.problems("train", lv, a.n_per_task, block=1, tasks=tasks)]
+        levels = [[answer_episode(p) for p in guard(W.problems("train", lv, a.n_per_task, block=1, tasks=tasks))]
                   for lv in range(3)]  # fmt: skip
     print(f"think SFT (from {a.src}): {sum(map(len, levels))} direct-answer episodes over L0-L2, "
           f"{'trace thoughts' if a.trace else 'thoughts ' + str(hp['think_ks'])}", flush=True)  # fmt: skip
@@ -917,6 +920,7 @@ def cmd_think(a) -> dict:
     cfg = {**cfg, "think_sft": {**{k: v for k, v in hp.items() if k != "loss_fn"}, **rec, "from": a.src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
+    guard.save(a.out)
     ev = {}
     for name, K in EFFORTS.items():
         if a.efforts and name not in a.efforts:
@@ -1047,11 +1051,12 @@ def cmd_grpo(a) -> dict:
             out = f(x[:, :-1])
         return out.float().log_softmax(-1).gather(-1, x[:, 1:, None]).squeeze(-1)
     log, sample_s = [], 0.0
+    guard = W.Guard("grpo", a.src)  # never an SFT or test problem
     per_level = max(1, math.ceil(hp["prompts"] * hp["oversample"] / 12))
     torch.cuda.reset_peak_memory_stats()
     with Meter() as mt, ex20.GpuPower() as pw:
         t0 = time.perf_counter()
-        step_probs = lambda st: [p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + st)]
+        step_probs = lambda st: guard([p for lv in range(3) for p in W.problems("train", lv, per_level, block=100 + st)])
         submit = lambda st: sampler.submit(step_probs(st), hp["group"], st, max_new=hp["max_new"])
         if hp["overlap"]:  # rollouts for step t+1 run on the CPU while the GPU trains on step t (one update stale)
             sampler.update(export_cap(model, "w8a8"))
@@ -1128,6 +1133,7 @@ def cmd_grpo(a) -> dict:
     cfg = {**cfg, "grpo": {**hp, **rec, "from": a.src}}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": log}, a.out)
+    guard.save(a.out)
     print(json.dumps({"stage": 4, "out": a.out, "wall_s": rec["wall_s"], "sample_s": sample_s,
                       "gpu_kj": rec["gpu_energy_kj"], "peak_vram_mib": rec["peak_vram_mib"]}), flush=True)  # fmt: skip
     report_agent(a.out, "stage 4")

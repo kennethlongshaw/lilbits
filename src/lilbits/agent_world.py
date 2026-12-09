@@ -82,6 +82,93 @@ def test_set(level: int, n_per_task: int = 100, tasks: tuple = TASKS) -> tuple[P
     return tuple(problems("test", level, n_per_task, tasks=tasks))
 
 
+# --- the problem ledger: SFT and GRPO never train on the same problem, and neither trains on a test problem -------
+#
+# Seeds already keep the uses apart (SFT draws train blocks 0-2, GRPO blocks 100+), but different seeds can still
+# generate the same question (small L0 spaces), so the guard is on content: every stage records the questions it
+# trained on next to its checkpoint (<ckpt>.qkeys, "sft <key>" / "grpo <key>" lines, the parent's lines carried
+# forward), and each stage drops any problem the other kind of stage (or the test set) already has.
+
+
+def qkey(p: Problem) -> str:
+    """A content key for a problem: its task and its question, whitespace-normalized."""
+    import hashlib
+
+    return hashlib.sha1(f"{p.task}\0{' '.join(p.question.split())}".encode()).hexdigest()[:16]
+
+
+@cache
+def test_keys(n_per_task: int = 100) -> frozenset:
+    """Keys of every test problem (all four levels) the evals use."""
+    return frozenset(qkey(p) for lv in range(4) for p in test_set(lv, n_per_task))
+
+
+def _ledger_path(ckpt: str):
+    from pathlib import Path
+
+    return Path(ckpt).with_suffix(".qkeys")
+
+
+def load_ledger(ckpt: str | None) -> dict[str, set]:
+    """{"sft": keys, "grpo": keys} trained on by `ckpt` and its ancestors. A checkpoint from before the ledger has no
+    file: its SFT problems are regenerated from the standard SFT blocks (0-2 at L0-L2, its n_per_task)."""
+    led = {"sft": set(), "grpo": set()}
+    if not ckpt:
+        return led
+    f = _ledger_path(ckpt)
+    if f.exists():
+        for line in f.read_text().split("\n"):
+            kind, _, key = line.partition(" ")
+            if key:
+                led[kind].add(key)
+        return led
+    import torch
+
+    sft = torch.load(ckpt, map_location="cpu", weights_only=False)["cfg"].get("sft")
+    if sft and sft.get("n_per_task"):
+        led["sft"] = {qkey(p) for blk in (0, 1, 2) for lv in range(3)
+                      for p in problems("train", lv, sft["n_per_task"], block=blk)}  # fmt: skip
+    return led
+
+
+def save_ledger(ckpt: str, led: dict[str, set]) -> None:
+    """Write `ckpt`'s ledger; refuses one where a problem was trained on by both SFT and GRPO."""
+    both = led["sft"] & led["grpo"]
+    if both:
+        raise RuntimeError(f"{len(both)} problems were trained on by both SFT and GRPO")
+    lines = [f"{k} {x}" for k in ("sft", "grpo") for x in sorted(led[k])]
+    _ledger_path(ckpt).write_text("\n".join(lines) + "\n")
+
+
+class Guard:
+    """Filters a stage's problems against its parent's ledger and the test set, and records what it used.
+    kind: "sft" or "grpo" (a stage never reuses its own kind's earlier problems either: they are allowed, but the
+    other kind's are not)."""
+
+    def __init__(self, kind: str, parent: str | None):
+        self.kind, self.led = kind, load_ledger(parent)
+        other = "grpo" if kind == "sft" else "sft"
+        self.block = set(self.led[other]) | set(test_keys())
+        self.used, self.dropped = set(), 0
+
+    def __call__(self, probs: list[Problem]) -> list[Problem]:
+        out = []
+        for p in probs:
+            k = qkey(p)
+            if k in self.block:
+                self.dropped += 1
+                continue
+            self.used.add(k)
+            out.append(p)
+        return out
+
+    def save(self, ckpt: str) -> None:
+        self.led[self.kind] |= self.used
+        save_ledger(ckpt, self.led)
+        print(f"ledger: {len(self.used)} {self.kind} problems recorded, {self.dropped} dropped (seen by "
+              f"{'GRPO' if self.kind == 'sft' else 'SFT'} or in the test set)", flush=True)
+
+
 # --- per-task logic ---------------------------------------------------------------------------------------------
 
 
