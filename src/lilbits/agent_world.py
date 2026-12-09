@@ -30,7 +30,9 @@ from functools import cache
 
 USER, ASSISTANT, CALL, RESULT, END = "\x01", "\x02", "\x03", "\x04", "\x05"
 LEVELS = ("logic", "logic1", "logic2", "logic3")  # L0 .. L3
-TASKS = ("knights_knaves", "circuit_logic", "mini_sudoku", "course_schedule")
+TASKS = ("knights_knaves", "circuit_logic", "mini_sudoku", "course_schedule", "needle_haystack")
+# the four logic tasks every run before 2026-12-09 trained on (needle_haystack was added after them: same seeds)
+LOGIC_TASKS = TASKS[:4]
 SEED = {"prose": 100, "train": 200, "test": 300}  # disjoint generator seeds per use (x 1000 + level x 10 + task)
 
 
@@ -44,7 +46,7 @@ class Problem:
 
 
 # the 14-task direct-answer benchmark: the 4 world tasks + 10 more (rg_tasks.WIDE_LEVELS), levels "wide0".."wide3"
-WIDE_TASKS = TASKS + ("spell_backward", "chain_sum", "word_sequence_reversal", "letter_counting", "word_sorting",
+WIDE_TASKS = LOGIC_TASKS + ("spell_backward", "chain_sum", "word_sequence_reversal", "letter_counting", "word_sorting",
                       "family_relationships", "path_star", "shortest_path", "maze", "base_conversion")  # fmt: skip
 
 
@@ -64,7 +66,7 @@ def problems(use: str, level: int, n_per_task: int, block: int = 0, tasks: tuple
     fresh disjoint batches for the same use (stage 4 draws a new block every step)."""
     out = []
     for t_i, task in enumerate(tasks):
-        seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block + (100_000 * t_i if t_i >= len(TASKS) else 0)
+        seed = SEED[use] * 1000 + level * 10 + t_i + 1_000_000 * block + (100_000 * t_i if t_i >= len(LOGIC_TASKS) else 0)
         ds = _make(task, level, n_per_task, seed)
         for i in range(len(ds)):
             try:
@@ -185,6 +187,16 @@ def _course_cycle(md, stuck: list[int]) -> list[int]:
     return [*path[path.index(cur) :], cur]
 
 
+def _needle(p: Problem) -> tuple[list[str], str, str]:
+    """(the haystack's statements without their periods, the asked predicate, the needle statement)."""
+    hay, _, ask = p.question.partition("\nWho ")
+    pred = ask.split("?")[0].strip()
+    stmts = [x.strip() for x in hay.split(". ") if x.strip()]
+    stmts = [x[:-1] if x.endswith(".") else x for x in stmts]
+    need = next((x for x in stmts if x == f"{p.answer} {pred}"), f"{p.answer} {pred}")
+    return stmts, pred, need
+
+
 # --- the interface ----------------------------------------------------------------------------------------------
 
 
@@ -197,6 +209,8 @@ def prose(p: Problem) -> str:
         return q.split("What is the final output?")[0].strip()
     if p.task == "mini_sudoku":
         return q.split("Format your response")[0].strip()
+    if p.task == "needle_haystack":
+        return q.split("\nWho ")[0].strip()
     return q.split("Return True if")[0].strip()
 
 
@@ -237,6 +251,9 @@ def solution(p: Problem) -> tuple[str, str, str]:
             steps.append(f"r{r + 1}c{c + 1}={g[r][c]}")
         witness = " | ".join(" ".join(map(str, row)) for row in g)
         return " ".join(steps), witness, p.answer
+    if p.task == "needle_haystack":
+        _, pred, need = _needle(p)
+        return f"find who {pred}", need, p.answer
     order, stuck = _course_order(md)
     if not stuck:
         return "take " + " ".join(map(str, order)), "order " + " ".join(map(str, order)), p.answer
@@ -270,6 +287,18 @@ def check(p: Problem, witness: str, detail: bool | None = None) -> str:
         if g is None:
             return "bad format"
         k, bad = _sudoku_broken(md, g), _sudoku_where(md, g)
+    elif p.task == "needle_haystack":
+        stmts, pred, _ = _needle(p)
+        q = w[:-1] if w.endswith(".") else w
+        if len(q.split()) < 2:  # a statement is a name and what they feel about something
+            return "bad format"
+        if q not in stmts:
+            bad = ["not a statement in the text"]
+        elif not q.endswith(" " + pred):
+            bad = ["it does not say who " + pred]
+        else:
+            bad = []
+        k = len(bad)
     else:
         n, prereq = len(md["courses"]), md["prerequisites"]
         nums = [int(x) for x in re.findall(r"\d+", w)]
@@ -334,6 +363,13 @@ def wrong_witness(p: Problem, rng: random.Random) -> str | None:
             (r1, c1), (r2, c2) = rng.sample(empties, 2) if len(empties) > 1 else (empties[0], empties[0])
             g[r1][c1], g[r2][c2] = g[r2][c2], g[r1][c1]
             w = " | ".join(" ".join(map(str, row)) for row in g)
+        elif p.task == "needle_haystack":
+            stmts, pred, need = _needle(p)
+            if rng.random() < 0.5:  # another statement from the text
+                w = rng.choice([x for x in stmts if x != need] or [need])
+            else:  # the asked predicate with another name: not in the text
+                names = [x.split(" ")[0] for x in stmts if x.split(" ")[0] != p.answer] or ["Nobody"]
+                w = f"{rng.choice(names)} {pred}"
         else:
             order, stuck = _course_order(md)
             if stuck:  # claim an order anyway
@@ -446,6 +482,10 @@ def general_tool_pairs(p: Problem) -> list[tuple[str, str, str]]:
         a = md["assignments"]
         expr = "+".join(str(a[k]) for k in sorted(a))
         return [(f"{setup}\nHow many inputs are set to 1? Use a tool.", f"calc {expr}", None)]
+    if p.task == "needle_haystack":
+        stmts, _, _ = _needle(p)
+        name = stmts[len(p.question) % len(stmts)].split(" ")[0]
+        return [(f'{setup}\nHow many times does "{name}" appear in this message? Use a tool.', f"count {name}", None)]
     if p.task == "mini_sudoku":
         lines = setup.split("\n")
         k = next(i for i, ln in enumerate(lines) if ln.startswith("Solve this")) + 2 + len(p.question) % 4
@@ -473,6 +513,8 @@ def answer_from_witness(p: Problem, witness: str) -> str:
         return str(v)
     if p.task == "mini_sudoku":
         return w
+    if p.task == "needle_haystack":
+        return w.split(" ")[0].rstrip(".,") if w else ""
     return "False" if w.startswith("cycle") else "True"
 
 
@@ -491,6 +533,12 @@ def instruct_pairs(p: Problem) -> list[tuple[str, str]]:
         ones = [k for k in sorted(a) if a[k]] or ["none"]
         return [(f"{setup}\nWhich inputs are set to 1?", ", ".join(ones)),
                 (f"{setup}\nHow many inputs does the circuit have?", str(len(a)))]  # fmt: skip
+    if p.task == "needle_haystack":
+        stmts, _, _ = _needle(p)
+        i = len(p.question) % len(stmts)
+        return [(f"{setup}\nRepeat statement {i + 1} exactly.", stmts[i] + "."),
+                (f"{setup}\nWho is mentioned first?", stmts[0].split(" ")[0]),
+                (f"{setup}\nHow many statements are there?", str(len(stmts)))]  # fmt: skip
     if p.task == "mini_sudoku":
         g, r = md["puzzle"], len(p.question) % 4
         row = " ".join(str(x) if x else "_" for x in g[r])
@@ -649,6 +697,8 @@ RULES = {
     "once. A cell is forced when only one number fits its row, column and box.",
     "course_schedule": "A pair (a, b) means course b must be taken before course a. All courses can be finished "
     "exactly when the prerequisites contain no cycle: take any course whose prerequisites are done, and repeat.",
+    "needle_haystack": "A list of statements says what each person likes or dislikes. To answer who does something, "
+    "find the one statement that says it and read the name at its start.",
 }
 
 

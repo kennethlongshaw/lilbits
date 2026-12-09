@@ -69,6 +69,8 @@ LOGIC: dict[str, dict] = {  # level 0 (easy)
     "circuit_logic": {"min_terms": 2, "max_terms": 3, "min_inputs": 2, "max_inputs": 3},
     "mini_sudoku": {"min_empty": 3, "max_empty": 5},
     "course_schedule": PLAN["course_schedule"],
+    # recall over a haystack of ~30-byte statements: ~0.3-0.6 KB at L0, ~1-1.5 KB, ~2-3 KB, held-out L3 ~5-8 KB
+    "needle_haystack": {"min_num_statements": 10, "max_num_statements": 20},
 }
 # Harder levels of the logic set: logic1 (medium) and logic2 (hard) are the curriculum ladder, logic3 is held out.
 _CS = PLAN["course_schedule"]
@@ -77,18 +79,21 @@ LOGIC1: dict[str, dict] = {
     "circuit_logic": {"min_terms": 4, "max_terms": 4, "min_inputs": 3, "max_inputs": 3},
     "mini_sudoku": {"min_empty": 6, "max_empty": 8},
     "course_schedule": {**_CS, "min_num_courses": 6, "max_num_courses": 7, "max_cycle_length": 4},
+    "needle_haystack": {"min_num_statements": 30, "max_num_statements": 50},
 }
 LOGIC2: dict[str, dict] = {
     "knights_knaves": {"n_people": 4, "depth_constraint": 2, "width_constraint": 2},
     "circuit_logic": {"min_terms": 5, "max_terms": 5, "min_inputs": 4, "max_inputs": 4},
     "mini_sudoku": {"min_empty": 9, "max_empty": 10},
     "course_schedule": {**_CS, "min_num_courses": 8, "max_num_courses": 10, "max_cycle_length": 5},
+    "needle_haystack": {"min_num_statements": 60, "max_num_statements": 100},
 }
 LOGIC3: dict[str, dict] = {
     "knights_knaves": {"n_people": 5, "depth_constraint": 2, "width_constraint": 2},
     "circuit_logic": {"min_terms": 6, "max_terms": 6, "min_inputs": 4, "max_inputs": 4},
     "mini_sudoku": {"min_empty": 11, "max_empty": 12},
     "course_schedule": {**_CS, "min_num_courses": 11, "max_num_courses": 13, "max_cycle_length": 6},
+    "needle_haystack": {"min_num_statements": 150, "max_num_statements": 250},
 }
 # Ten more tasks with the same four-level ladder (L0 trained ... L2 trained, L3 held out): the target set's tasks
 # plus base conversion, so the world's direct-answer benchmark covers 14 tasks (graph_color and propositional_logic
