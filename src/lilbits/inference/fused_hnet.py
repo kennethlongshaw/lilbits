@@ -62,7 +62,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     if getattr(c, "recall_heads", 0) or getattr(c, "patch_attn", 0) or getattr(c, "loglin_attn", 0) or \
             getattr(c, "copy_head", False) or getattr(c, "split_digits", False) or \
             getattr(c, "split_punct", False) or getattr(c, "split_case", False) or \
-            getattr(c, "pool_attn", 0) or getattr(c, "stem_conv", 0) or getattr(c, "outer_conv", 0):
+            getattr(c, "pool_attn", 0) or getattr(c, "stem_conv", 0) or getattr(c, "outer_conv", 0) or \
+            getattr(c, "byte_attn", 0):
         raise ValueError("the engine assumes one head count per stack: recall_heads is torch only")
     if getattr(c, "patching", "space") != "space" or getattr(c, "inner_layers", 0):
         raise ValueError("the engine decides patches by the space rule: patching='learned' is torch only")

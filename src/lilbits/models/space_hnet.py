@@ -49,6 +49,8 @@ class SpaceHNetConfig:
     max_patch: int = 16
     conv_size: int = 1  # causal depthwise conv width on every GDN block's q / k / v (1: a per-channel scale)
     outer_conv: int = 0  # > 0: the byte encoder / decoder GDN blocks use this q / k / v conv width instead
+    byte_attn: int = 0  # > 0: causal sliding-window self-attention over the last byte_attn bytes before the encoder
+    byte_attn_heads: int = 4
     stem_conv: int = 0  # > 0: a causal depthwise conv (+ SiLU) of this width on the byte embeddings, residual (torch)
     # main_loops > 1: the main network runs this many times per patch with shared weights, each pass on the previous
     # pass's output plus the patch input (input injection) and with its own GDN states: hidden-state "thinking" in
@@ -344,6 +346,33 @@ class LogLinearAttention(nn.Module):
         return x + self.o(y), (None, None)
 
 
+class LocalByteAttention(nn.Module):
+    """Pre-norm causal sliding-window self-attention over the last `window` bytes (the current one included),
+    residual, output zero-initialized. Windows by unfold: memory O(T x window), not O(T^2)."""
+
+    def __init__(self, d: int, heads: int, window: int):
+        super().__init__()
+        assert d % heads == 0
+        self.h, self.w, self.n = heads, window, nn.RMSNorm(d)
+        self.qkv = nn.Linear(d, 3 * d, bias=False)
+        self.pos = nn.Parameter(torch.zeros(heads, window))  # a learned bias per head and distance
+        self.o = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.o.weight)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, T, C = x.shape
+        H, W, dh = self.h, self.w, C // self.h
+        q, k, v = self.qkv(self.n(x)).view(B, T, 3, H, dh).unbind(2)
+        pad = lambda t: F.pad(t, (0, 0, 0, 0, W - 1, 0))  # (B, T + W - 1, H, dh)
+        kw = pad(k).unfold(1, W, 1)  # (B, T, H, dh, W): window position j = distance W - 1 - j
+        vw = pad(v).unfold(1, W, 1)
+        sc = torch.einsum("bthd,bthdw->bthw", q, kw) / dh**0.5 + self.pos.flip(-1)[None, None]
+        valid = torch.arange(T, device=x.device)[:, None] + torch.arange(W, device=x.device)[None] >= W - 1
+        sc = sc.masked_fill(~valid[None, :, None, :], float("-inf"))
+        y = torch.einsum("bthw,bthdw->bthd", sc.softmax(-1), vw).reshape(B, T, C)
+        return x + self.o(y)
+
+
 class CopyHead(nn.Module):
     """Word-level copy: query from patch p's main output; keys from earlier patches j <= p; key j also chooses how
     many words back from its own patch (shift s: the word at patch j - 1 - s) it points to; a gate mixes copying
@@ -397,6 +426,7 @@ class SpaceHNet(nn.Module):
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
         self.stem = ShortConv(do, cfg.stem_conv) if cfg.stem_conv else None
+        self.byte_attn = LocalByteAttention(do, cfg.byte_attn_heads, cfg.byte_attn) if cfg.byte_attn else None
         self.encoder = self._outer_stack(cfg.n_enc)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
@@ -479,7 +509,8 @@ class SpaceHNet(nn.Module):
 
     def _embed(self, x: torch.Tensor) -> torch.Tensor:
         e = self.embed(x)
-        return e if self.stem is None else e + self.stem(e)
+        e = e if self.stem is None else e + self.stem(e)
+        return e if self.byte_attn is None else self.byte_attn(e)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         c = self.cfg
