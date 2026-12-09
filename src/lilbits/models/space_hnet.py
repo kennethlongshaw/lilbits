@@ -115,7 +115,10 @@ class SpaceHNetConfig:
     # start vector). The main step for patch p then has the whole of patch p's bytes to run in, alongside them on other
     # cores: decode latency ~ max(per-byte work, main step) instead of their sum.
     main_delay: int = 0
-    split_digits: bool = False  # space rule: each digit its own patch (align start only; torch only for now)
+    # space-rule extra splits (see boundaries(); torch only for now): digits, punctuation vs spaces, lower->Upper
+    split_digits: bool = False
+    split_punct: bool = False
+    split_case: bool = False
     patching: str = "space"  # space | learned
     target_ratio: float = 5.9  # bytes per patch the ratio loss aims for (the space rule gives ~5.9 on English)
     ratio_weight: float = 0.03
@@ -131,25 +134,37 @@ class SpaceHNetConfig:
     outer_offsets: tuple[int, ...] = (1, 2, 4, 8, 12, 16)
 
 
-def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16, split_digits: bool = False) -> torch.Tensor:
+def boundaries(x: torch.Tensor, align: str = "end", max_patch: int | None = 16, split_digits: bool = False,
+               split_punct: bool = False, split_case: bool = False) -> torch.Tensor:
     """(B, T) bytes -> (B, T) bool: True where the main network takes a step. Position 0 always does.
     Depends only on x_{<=t}, so a streaming decoder can decide it on the byte it was just given.
-    split_digits (align start): a patch also starts right after every digit, so each digit is its own patch
-    (still decided from earlier bytes only)."""
+    Extra splits: split_digits (every digit its own patch; align start: a patch starts after each digit),
+    split_punct (align end: a punctuation run and the spaces after it are separate patches), split_case (align end:
+    a patch starts at an upper-case letter after a lower-case one). With align start a boundary must be known before
+    its byte arrives, so only split_digits is available there."""
     sp = spacelike(x)
     b = torch.zeros_like(sp)
+    xl = x.long()
+    digit = (xl >= 48) & (xl <= 57)
     if align == "end":  # first space-like byte after a non-space-like one
         b[:, 1:] = sp[:, 1:] & ~sp[:, :-1]
+        if split_digits:
+            b |= digit
+        if split_punct:
+            white = (xl == 32) | (xl == 9) | (xl == 10) | (xl == 13)
+            punct = sp & ~white & (xl < 0x80)
+            b[:, 1:] |= (white[:, 1:] & punct[:, :-1]) | (punct[:, 1:] & white[:, :-1])
+        if split_case:
+            b[:, 1:] |= ((xl[:, 1:] >= 65) & (xl[:, 1:] <= 90)) & ((xl[:, :-1] >= 97) & (xl[:, :-1] <= 122))
     elif align == "start":  # the byte after that one
         b[:, 1:] = sp[:, :-1]
         b[:, 2:] &= ~sp[:, :-2]
+        if split_digits:
+            b[:, 1:] |= digit[:, :-1]
+        if split_punct or split_case:
+            raise ValueError("split_punct / split_case need align='end' (a start boundary is decided before its byte)")
     else:
         raise ValueError(f"align must be end or start, not {align!r}")
-    if split_digits:
-        if align != "start":
-            raise ValueError("split_digits needs align='start'")
-        xl = x.long()
-        b[:, 1:] |= (xl[:, :-1] >= 48) & (xl[:, :-1] <= 57)
     b[:, 0] = True
     return cap_patches(b, max_patch)
 
@@ -453,7 +468,8 @@ class SpaceHNet(nn.Module):
         return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.conv_size)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
-        return boundaries(x, self.cfg.align, self.cfg.max_patch, self.cfg.split_digits)
+        c = self.cfg
+        return boundaries(x, c.align, c.max_patch, c.split_digits, c.split_punct, c.split_case)
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
         """(B, T) bytes -> next-byte logits (B, T, 256), stats."""
