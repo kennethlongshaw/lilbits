@@ -33,6 +33,7 @@ from lilbits.layers.ffn import SwiGLU
 from lilbits.mixers.grassmann import GrassmannMixer
 from lilbits.models.byte_latent import DynamicChunker, cap_patches, spacelike
 from lilbits.models.decision import StatefulBlock
+from lilbits.mixers.recurrent import ShortConv
 
 
 @dataclass
@@ -47,6 +48,8 @@ class SpaceHNetConfig:
     align: str = "end"  # end | start
     max_patch: int = 16
     conv_size: int = 1  # causal depthwise conv width on every GDN block's q / k / v (1: a per-channel scale)
+    outer_conv: int = 0  # > 0: the byte encoder / decoder GDN blocks use this q / k / v conv width instead
+    stem_conv: int = 0  # > 0: a causal depthwise conv (+ SiLU) of this width on the byte embeddings, residual (torch)
     # main_loops > 1: the main network runs this many times per patch with shared weights, each pass on the previous
     # pass's output plus the patch input (input injection) and with its own GDN states: hidden-state "thinking" in
     # depth at main_loops x the main network's (per-patch, so ~1/5.9 per byte) cost. Torch only (the Rust engine runs
@@ -393,6 +396,7 @@ class SpaceHNet(nn.Module):
         do, dm = cfg.d_outer, cfg.d_main
         self.embed = nn.Embedding(256, do)
         nn.init.normal_(self.embed.weight, std=0.02)
+        self.stem = ShortConv(do, cfg.stem_conv) if cfg.stem_conv else None
         self.encoder = self._outer_stack(cfg.n_enc)
         self.n_up = nn.RMSNorm(do)
         self.up = nn.Linear(do, dm, bias=False)
@@ -471,7 +475,11 @@ class SpaceHNet(nn.Module):
             return nn.ModuleList(GrassmannBlock(cfg.d_outer, cfg.outer_rank, cfg.outer_offsets, True) for _ in range(n))
         if cfg.outer_mixer != "gdn":
             raise ValueError(f"outer_mixer must be gdn or grassmann, not {cfg.outer_mixer!r}")
-        return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.conv_size)
+        return _gdn_stack(n, cfg.d_outer, cfg.heads_outer, cfg.outer_conv or cfg.conv_size)
+
+    def _embed(self, x: torch.Tensor) -> torch.Tensor:
+        e = self.embed(x)
+        return e if self.stem is None else e + self.stem(e)
 
     def boundaries(self, x: torch.Tensor) -> torch.Tensor:
         c = self.cfg
@@ -480,7 +488,7 @@ class SpaceHNet(nn.Module):
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, dict]:
         """(B, T) bytes -> next-byte logits (B, T, 256), stats."""
         B, T = x.shape
-        h, _ = _run(self.encoder, self.embed(x), None)
+        h, _ = _run(self.encoder, self._embed(x), None)
         if self.router is None:
             b, p = self.boundaries(x), None
         else:
@@ -657,7 +665,7 @@ class SpaceHNet(nn.Module):
         the marker byte then `words` (N, L); every byte reads down(rms(thought)). -> next-byte logits (N, L + 1, 256)
         for the targets words[:, 0], ..., words[:, L - 1], then one more."""
         x = torch.cat([words.new_full((words.shape[0], 1), self.cfg.think_marker), words], 1)
-        h, _ = _run(self.encoder, self.embed(x), None)
+        h, _ = _run(self.encoder, self._embed(x), None)
         zd = self.down(self.n_down(thoughts))[:, None]
         y, _ = _run(self.decoder, zd + self.residual(h), None)
         return self.norm(y) @ self.embed.weight.t()
