@@ -811,6 +811,82 @@ def trace_think_loss(model, x, m, n_text, extras, w_dec: float = 1.0, w_halt: fl
     return ans + w_dec * dec + w_halt * (halt + halt0)
 
 
+def copy_loss(model, x, m, n_text, extras):
+    """SFT loss with the word-level copy head: a masked patch's word core is scored as
+    log((1 - lam) P_generate(core bytes) + lam P_copy(an earlier patch with the same core)); every other masked byte
+    is plain CE. Mean over masked bytes (a core counts its length), + plain CE of the n_text text rows."""
+    from lilbits.models.space_hnet import word_cores
+
+    xi, y = x[:, :-1], x[:, 1:]
+    logits, st = model(xi)
+    logp = logits.float().log_softmax(-1).gather(-1, y[..., None])[..., 0]  # (B, T-1)
+    n_rows = len(x) - n_text
+    loss = logp.new_zeros(())
+    if n_text:
+        loss = loss - logp[n_rows:].mean()
+    xt, mt, lp = x[:n_rows], m[:n_rows].float(), logp[:n_rows]
+    z, n = st["copy_z"][:n_rows], st["n"]
+    full = model.boundaries(xt)
+    pid = full.long().cumsum(1) - 1
+    core, (h1, h2), ln = word_cores(xt, pid, n)
+    # target byte t is x[t + 1]: its patch, whether it is core, and whether it is trained
+    tp, tc = pid[:, 1:].clamp_max(n), core[:, 1:]
+    in_core = tc & (mt > 0)
+    B = len(xt)
+    zero = lambda dt: torch.zeros(B, n + 1, dtype=dt, device=x.device)
+    core_lp = zero(torch.float32).scatter_add(1, tp, lp * tc.float())[:, :n]  # log P_generate(core of p)
+    core_tr = zero(torch.float32).scatter_add(1, tp, in_core.float())[:, :n]
+    elig = (ln > 0) & (core_tr == ln.float())  # every core byte of the patch is trained (and inside the window)
+    alpha, beta, lam = model.copy.parts(z)
+    P = model.copy.word_probs(alpha, beta)
+    same = (h1[:, :, None] == h1[:, None, :]) & (h2[:, :, None] == h2[:, None, :]) & (ln[:, None, :] > 0)
+    pc = (P * same.float()).sum(-1)  # P_copy(the right word) (B, n)
+    mix = torch.logaddexp(torch.log1p(-lam.clamp_max(1 - 1e-6)) + core_lp, torch.log(lam.clamp_min(1e-6) * pc + 1e-12))
+    byte_elig = elig.gather(1, tp.clamp_max(n - 1)) & tc & (tp < n)
+    plain = -(lp * mt * (~byte_elig).float()).sum()
+    copied = -(mix * elig.float()).sum()
+    loss = loss + (plain + copied) / mt.sum().clamp_min(1)
+    return loss
+
+
+@torch.no_grad()
+def copy_answer(model, prompt: bytes, max_new: int = 24) -> tuple[str, float, str]:
+    """Direct answer with the copy head: at the answer's patch, copy the most likely earlier word if the gate says so
+    (> 0.5), else generate greedily. -> (answer, gate, best copy candidate)."""
+    from lilbits.models.space_hnet import word_cores
+
+    dev = next(model.parameters()).device
+    x = torch.tensor([list(prompt)], device=dev)
+    logits, st = model(x)
+    z, n, pid = st["copy_z"], st["n"], st["pid"]
+    alpha, beta, lam = model.copy.parts(z)
+    P = model.copy.word_probs(alpha, beta)
+    p = int(pid[0, -1])
+    core, _, _ = word_cores(x, pid, n)
+    cores: dict[int, bytearray] = {}
+    for b, c, q in zip(x[0].tolist(), core[0].tolist(), pid[0].tolist()):
+        if c and q < p:
+            cores.setdefault(q, bytearray()).append(b)
+    row = P[0, p].tolist()
+    words: dict[str, float] = {}
+    for i, w in cores.items():
+        k = w.decode(errors="replace")
+        words[k] = words.get(k, 0.0) + row[i]
+    best = max(words, key=words.get) if words else ""
+    g = float(lam[0, p])
+    if g > 0.5 and best:
+        return best, g, best
+    out = bytearray()
+    for _ in range(max_new):
+        b = int(logits[0, -1].argmax())
+        if b == ord(W.END):
+            break
+        out.append(b)
+        x = torch.cat([x, torch.tensor([[b]], device=dev)], 1)
+        logits, _ = model(x)
+    return out.decode(errors="replace"), g, best
+
+
 def answer_episode(p) -> tuple[bytes, list[bool]]:
     """Direct answer: the question, then the answer with no working and no tools (the thinking, if any, is latent)."""
     return W._turns([(W.USER + p.question + W.END, False), (W.ASSISTANT + p.answer + W.END, True)])
@@ -889,10 +965,13 @@ def cmd_think(a) -> dict:
     dev = ex20.device()
     ck = torch.load(a.src, weights_only=False)
     cfg = {**ck["cfg"], "think": not a.no_think}
+    if getattr(a, "copy", False):
+        cfg["copy_head"] = True
     torch.manual_seed(S3["seed"])
     model = ex20.build(cfg)
     missing, unexpected = model.load_state_dict(ck["state"], strict=False)
-    assert not unexpected and all(k.startswith(("think_", "n_think", "halt.")) for k in missing), (missing, unexpected)
+    assert not unexpected and all(k.startswith(("think_", "n_think", "halt.", "copy.")) for k in missing), (
+        missing, unexpected)
     if a.no_think:  # any architecture (2-stage, Grassmann, ...): plain direct-answer SFT, the effort "off" eval only
         a.think_ks, a.efforts, a.trace = [0], ["off"], False
     tasks = {"wide": W.WIDE_TASKS, "needle": ("needle_haystack",)}.get(a.tasks, W.TASKS)
@@ -904,6 +983,8 @@ def cmd_think(a) -> dict:
     torch.cuda.set_per_process_memory_fraction(0.75)
     rng = random.Random(hp["seed"])
     guard = W.Guard("sft", a.src)  # never a GRPO or test problem
+    if getattr(a, "copy", False):
+        hp["loss_fn"] = copy_loss
     if a.trace:  # thoughts = the worked trace, one word each, decodable; halt after the last; answer after them
         hp.pop("think_ks")
         hp["loss_fn"], hp["trace"] = trace_think_loss, True
@@ -922,6 +1003,21 @@ def cmd_think(a) -> dict:
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": hp["steps"], "log": rec["log"]}, a.out)
     guard.save(a.out)
     ev = {}
+    if getattr(a, "copy", False):  # direct answers with the copy head: accuracy, gate, and whether the pointer was right
+        model.eval()
+        for lv in range(4):
+            probs = W.test_set(lv, a.eval_n, tasks)
+            acc = gates = ptr = 0.0
+            for p in probs:
+                ans, g, best = copy_answer(model, (W.USER + p.question + W.END + W.ASSISTANT).encode())
+                acc += W.score(p, ans) >= 1.0
+                gates += g
+                ptr += W.score(p, best) >= 1.0
+            k = len(probs)
+            ev[f"L{lv}"] = {"acc": acc / k, "gate": gates / k, "pointer_right": ptr / k}
+            print(json.dumps({"copy_eval": f"L{lv}", **{q: round(v, 3) for q, v in ev[f"L{lv}"].items()}}), flush=True)
+        Path(a.out).with_suffix(".think.json").write_text(json.dumps(ev, indent=1))
+        return ev
     for name, K in EFFORTS.items():
         if a.efforts and name not in a.efforts:
             continue
@@ -1403,6 +1499,7 @@ def main() -> None:
     th.add_argument("--trace", action="store_true", help="thoughts supervised to decode the worked trace + halt head")
     th.add_argument("--no-think", action="store_true", help="no thinking parts (any architecture): SFT + off eval")
     th.add_argument("--seed", type=int, help="SFT seed (batch order), default S3's")
+    th.add_argument("--copy", action="store_true", help="add the word-level copy head (copy_loss, copy_answer eval)")
     th.add_argument("--tasks", choices=("world", "wide", "needle"), default="world",
                     help="wide: the 14-task benchmark; needle: needle_haystack only")
     f = sub.add_parser("sft", help="stage 3")

@@ -59,7 +59,8 @@ def export(model, fmt: str = "w8a8") -> dict[str, np.ndarray]:
     c = model.cfg
     if getattr(c, "main_loops", 1) > 1:
         raise ValueError("the engine runs the main network once per patch: main_loops > 1 is torch only")
-    if getattr(c, "recall_heads", 0) or getattr(c, "patch_attn", 0):
+    if getattr(c, "recall_heads", 0) or getattr(c, "patch_attn", 0) or getattr(c, "loglin_attn", 0) or \
+            getattr(c, "copy_head", False):
         raise ValueError("the engine assumes one head count per stack: recall_heads is torch only")
     if getattr(c, "patching", "space") != "space" or getattr(c, "inner_layers", 0):
         raise ValueError("the engine decides patches by the space rule: patching='learned' is torch only")
