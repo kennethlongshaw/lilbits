@@ -1,0 +1,85 @@
+{
+ "args": {
+  "src": "runs/par/h8/s12.pt",
+  "out": "runs/loopmem/d_hop1",
+  "arms": "loops1",
+  "loops": 3,
+  "compare": false,
+  "mix": "hop1:1",
+  "steps": 2000,
+  "rows": 64,
+  "negatives": 256,
+  "aux": 0.1,
+  "lr": 0.001,
+  "n_eval": 600,
+  "log_every": 250
+ },
+ "loops1": {
+  "result": {
+   "hop2": 0.0,
+   "hop1": 0.8094,
+   "link": 0.0,
+   "cmp": 0.0,
+   "entries": 2392,
+   "hop2_no_table": 0.0
+  },
+  "log": [
+   {
+    "arm": "loops1",
+    "step": 250,
+    "loss": 0.6609,
+    "aux": 0.361,
+    "s": 33
+   },
+   {
+    "arm": "loops1",
+    "step": 500,
+    "loss": 0.0458,
+    "aux": -0.051,
+    "s": 56
+   },
+   {
+    "arm": "loops1",
+    "step": 750,
+    "loss": -0.0339,
+    "aux": -0.372,
+    "s": 82
+   },
+   {
+    "arm": "loops1",
+    "step": 1000,
+    "loss": -0.0442,
+    "aux": -0.488,
+    "s": 107
+   },
+   {
+    "arm": "loops1",
+    "step": 1250,
+    "loss": -0.0494,
+    "aux": -0.501,
+    "s": 131
+   },
+   {
+    "arm": "loops1",
+    "step": 1500,
+    "loss": -0.0605,
+    "aux": -0.607,
+    "s": 155
+   },
+   {
+    "arm": "loops1",
+    "step": 1750,
+    "loss": -0.0758,
+    "aux": -0.822,
+    "s": 185
+   },
+   {
+    "arm": "loops1",
+    "step": 2000,
+    "loss": -0.0823,
+    "aux": -0.825,
+    "s": 210
+   }
+  ]
+ }
+}

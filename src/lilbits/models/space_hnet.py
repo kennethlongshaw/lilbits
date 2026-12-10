@@ -89,6 +89,10 @@ class SpaceHNetConfig:
     # (bytes, patch ids, patch count) and returns (B, n, d_main) value vectors (zero where no entry matches) that are
     # projected and added to the main input (examples/25_fact_memory.py). Torch only.
     fact_memory: bool = False
+    # loop_memory (with main_loops > 1): before every extra main pass, `loop_fn(z)` (if set) reads the memory with the
+    # previous pass's output z as the query and returns (B, n, d_main) values, added gated to that pass's input:
+    # a looped lookup, each pass can read an entry found from what the last pass read (examples/28_looped_memory.py).
+    loop_memory: bool = False
     copy_head: bool = False
     copy_dk: int = 64
     copy_shifts: int = 8
@@ -518,6 +522,13 @@ class SpaceHNet(nn.Module):
             self.fact_proj = nn.Linear(cfg.d_main, cfg.d_main, bias=False)
             nn.init.zeros_(self.fact_proj.weight)
             self.fact_gate = nn.Linear(cfg.d_main, 1)
+        self.loop_fn = None
+        self.loop_n = self.loop_proj = self.loop_gate = None
+        if cfg.loop_memory:
+            self.loop_n = nn.RMSNorm(cfg.d_main)
+            self.loop_proj = nn.Linear(cfg.d_main, cfg.d_main, bias=False)
+            nn.init.zeros_(self.loop_proj.weight)
+            self.loop_gate = nn.Linear(cfg.d_main, 1)
         self.ngram = None
         if cfg.ngram_table:
             from lilbits.models.ngram import NgramMemory
@@ -630,7 +641,11 @@ class SpaceHNet(nn.Module):
         if think_at is None:
             z, _ = _run(self.main, u, None)
             for _ in range(self.cfg.main_loops - 1):
-                z, _ = _run(self.main, z + u, None)
+                inp = z + u
+                if self.loop_proj is not None and self.loop_fn is not None:  # read the memory with z as the query
+                    v = self.loop_fn(z).to(u.dtype)
+                    inp = inp + torch.sigmoid(self.loop_gate(self.loop_n(z))) * self.loop_proj(v)
+                z, _ = _run(self.main, inp, None)
         st = {"bytes_per_patch": b.numel() / b.sum().item()}
         if self.copy is not None and think_at is None:
             st["copy_z"], st["pid"], st["n"] = z, pid, n
