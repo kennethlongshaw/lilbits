@@ -162,8 +162,9 @@ def make_opt(model, hp: dict):
 
     # the thought recurrence (think_proj) and the halt head stay on AdamW: full-size Muon steps on a fresh matrix that
     # is applied up to K times in a row destabilize SFT (small test: loss 5.5 vs 1.2 after 60 steps)
+    # product-key memory values (pk.values) are lookups too: AdamW
     mu = [q for n, q in model.named_parameters()
-          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b", "e1", "e2")
+          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b", "e1", "e2", "values")
           and not n.startswith(("think_proj", "halt"))]  # n-gram tables (ngram.e1 / e2) are lookups: AdamW
     ids = {id(q) for q in mu}
     rest = [q for q in model.parameters() if id(q) not in ids]
@@ -253,6 +254,8 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                 lm = step_fn(xm) / k
                 lm.backward()
                 loss = loss + lm.detach()
+            if hp.get("aux_fn"):  # an extra loss with its own backward (e.g. example 29's decodability terms)
+                hp["aux_fn"](model, x, step)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             timed = step % log_every == 0 or step == steps
             if timed:  # optimizer step time, sampled on log steps only (the syncs would slow every step)
@@ -322,6 +325,35 @@ def cmd_ngram_build(a) -> dict:
     return rec
 
 
+def pk_decodable(model, cfg: dict, every: int = 4, render_w: float = 0.1, cycle_w: float = 1.0, n: int = 512):
+    """Attach example 29's renderer to a model with a product-key memory and return (model, aux_fn): every `every`
+    steps, the renderer's loss on words from the batch and the cycle loss on recently used values."""
+    import importlib.util
+    import random as _random
+
+    spec = importlib.util.spec_from_file_location("ex29", Path(__file__).with_name("29_decodable_memory.py"))
+    ex29 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ex29)
+    dev = next(model.parameters()).device
+    model.pk_render = torch.nn.Linear(cfg["d_main"], cfg["d_main"]).to(dev)
+    rng = _random.Random(1)
+
+    def aux(model, x, step):
+        if step % every or model.pk.last_ids is None:
+            return
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            loss = render_w * ex29.render_loss(model, ex29.words_of(x, rng, 256))
+            ids = model.pk.last_ids.flatten().unique()
+            ids = ids[torch.randperm(len(ids), device=dev)[:n]]
+            v = model.pk.values(ids).float()
+            with torch.no_grad():
+                u = ex29.encode_text(model, [t or b"?" for t in ex29.render(model, v.detach())]).float()
+            loss = loss + cycle_w * ((v - u) ** 2).sum(-1).mean() / (u**2).sum(-1).mean()
+        loss.backward()
+
+    return model, aux
+
+
 def cmd_pretrain(a) -> dict:
     """Stage 1: WikiText-103 + world prose, windows of 128-1,024 bytes, steps from bytes per parameter."""
     dev = ex20.device()
@@ -358,6 +390,8 @@ def cmd_pretrain(a) -> dict:
             cfg[k] = v
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
+    if getattr(a, "pk_decodable", False):  # example 29's renderer + cycle loss keep the memory's values decodable
+        model, S1["aux_fn"] = pk_decodable(model, cfg)
     n_params = sum(p.numel() for p in model.parameters())
     d = stage_data(dev, tools=bool(S1.get("tools_frac")))
     steps = a.steps or math.ceil(S1["bytes_per_param"] * n_params / S1["bytes_per_step"])
@@ -366,7 +400,7 @@ def cmd_pretrain(a) -> dict:
           flush=True)  # fmt: skip
     rec = lm_stage(model, S1, d, steps, a.log_every, a.compile)
     res = lm_eval(model, d, POSITIONS_LONG if "length_curriculum" in S1 else POSITIONS)
-    cfg["pretrain"] = {**S1, **rec, **res, "data_s": d["data_s"]}
+    cfg["pretrain"] = {**{k: v for k, v in S1.items() if k != "aux_fn"}, **rec, **res, "data_s": d["data_s"]}
     cfg["eval"] = {"bytes_per_patch": 5.9}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save({"cfg": cfg, "state": model.state_dict(), "step": steps, "log": rec["log"]}, a.out)
@@ -1501,6 +1535,7 @@ def main() -> None:
     p.add_argument("--set", nargs="*", action="extend", help="model config overrides, e.g. n_enc=2 align=end max_patch=12 (repeatable)")
     p.add_argument("--warmup", type=float, default=0, help="warmup fraction of steps (default 0.05)")
     p.add_argument("--think-pretrain", type=int, nargs="+", help="thought counts sampled per micro-batch, e.g. 0 4 8")
+    p.add_argument("--pk-decodable", action="store_true", help="with --set pk_mem=N: train the memory decodable (example 29)")
     p.add_argument("--muon-wd", type=float, default=None, help="weight decay on the Muon matrices (default --wd)")
     p.add_argument("--optim", choices=("adamw", "muon_ds"), default="adamw",
                    help="muon_ds: DeepSeek-V4 Muon on the 2D block matrices, AdamW on the rest")

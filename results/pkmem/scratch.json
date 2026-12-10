@@ -1,0 +1,8 @@
+{"recipe": "h8 base recipe (22_agent_pipeline pretrain --size 10m --fast --length-curriculum --tools-frac 0.05 --lr 4e-3 --optim muon_ds --set heads_main=8), 9401 steps; + pk_mem=256 (65,536 entries, after main block 3, 4 heads x top-8)",
+ "wikitext103_test_bpb": {"base": 1.389, "free_memory": 1.387, "decodable_memory": 1.391},
+ "test_bpb_memory_off": {"free_memory": 1.4549, "decodable_memory": 1.512},
+ "train_bpb_final": {"base": 1.0812, "free_memory": 1.0801, "decodable_memory": 1.0817},
+ "wall_s": {"base": 2783, "free_memory": 3143, "decodable_memory": 3894},
+ "decodability_eval_rows": {"free_memory": {"entries_used": 8243, "top1024_cos_mean": 0.004, "bpb": 1.4996, "bpb_text_only_memory": 2.102},
+                             "decodable_memory": {"entries_used": 6334, "top1024_cos_mean": 0.937, "top1024_cos_gt_0.8": 0.998, "bpb": 1.5022, "bpb_text_only_memory": 1.5435}},
+ "decodable_top_entries": ["law", "leased", "boat", "Roader", "Dooley", "words", "ladger", "Anon", "cases", "run", "woodded", "have", "palm", "Repair", "lack", "cast"]}
