@@ -1,0 +1,126 @@
+{
+ "args": {
+  "src": "runs/pkmem/scratch_dec.pt",
+  "out": "runs/capacity/a",
+  "steps": 2000,
+  "batch": 256,
+  "lr": 0.001,
+  "settings": "adapter,codec"
+ },
+ "adapter": {
+  "result": {
+   "8": {
+    "exact": 0.0,
+    "byte_acc": 0.454,
+    "sample": [
+     "rose sym",
+     "support t"
+    ]
+   },
+   "16": {
+    "exact": 0.0,
+    "byte_acc": 0.481,
+    "sample": [
+     "towards the poli",
+     "to the contest th"
+    ]
+   },
+   "32": {
+    "exact": 0.0,
+    "byte_acc": 0.518,
+    "sample": [
+     "the storm received the name Yany",
+     "on the simply and the simply and "
+    ]
+   },
+   "64": {
+    "exact": 0.0,
+    "byte_acc": 0.528,
+    "sample": [
+     "They have often been interpreted as mass death events caused by ",
+     "supposed the state of the state the state of the state the state "
+    ]
+   }
+  },
+  "log": [
+   {
+    "step": 500,
+    "loss": 1.8058,
+    "s": 23
+   },
+   {
+    "step": 1000,
+    "loss": 1.7666,
+    "s": 44
+   },
+   {
+    "step": 1500,
+    "loss": 1.7961,
+    "s": 64
+   },
+   {
+    "step": 2000,
+    "loss": 1.7779,
+    "s": 88
+   }
+  ]
+ },
+ "codec": {
+  "result": {
+   "8": {
+    "exact": 0.445,
+    "byte_acc": 0.896,
+    "sample": [
+     "rose sym",
+     "roma sym"
+    ]
+   },
+   "16": {
+    "exact": 0.039,
+    "byte_acc": 0.824,
+    "sample": [
+     "towards the poli",
+     "to police thems"
+    ]
+   },
+   "32": {
+    "exact": 0.0,
+    "byte_acc": 0.748,
+    "sample": [
+     "the storm received the name Yany",
+     "the name started the Marine were"
+    ]
+   },
+   "64": {
+    "exact": 0.0,
+    "byte_acc": 0.676,
+    "sample": [
+     "They have often been interpreted as mass death events caused by ",
+     "because of the Indian areas of have the games were landed "
+    ]
+   }
+  },
+  "log": [
+   {
+    "step": 500,
+    "loss": 1.123,
+    "s": 27
+   },
+   {
+    "step": 1000,
+    "loss": 0.9505,
+    "s": 53
+   },
+   {
+    "step": 1500,
+    "loss": 0.8893,
+    "s": 78
+   },
+   {
+    "step": 2000,
+    "loss": 0.8403,
+    "s": 104
+   }
+  ]
+ }
+}
