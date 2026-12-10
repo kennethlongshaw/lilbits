@@ -93,6 +93,15 @@ class SpaceHNetConfig:
     # previous pass's output z as the query and returns (B, n, d_main) values, added gated to that pass's input:
     # a looped lookup, each pass can read an entry found from what the last pass read (examples/28_looped_memory.py).
     loop_memory: bool = False
+    # pk_mem > 0: a product-key memory (Lample et al. 2019; Meta's memory layers) after main block pk_layer, filled by
+    # gradient: pk_mem^2 entries, pk_heads query heads, each reading its pk_topk best entries out of 2 x pk_mem half-key
+    # scores (cost ~ sqrt(entries)). Values live in the main input space (where the byte encoder puts text), so
+    # they can be decoded to text (examples/29_decodable_memory.py). Torch only.
+    pk_mem: int = 0
+    pk_layer: int = 3
+    pk_heads: int = 4
+    pk_topk: int = 8
+    pk_dk: int = 128
     copy_head: bool = False
     copy_dk: int = 64
     copy_shifts: int = 8
@@ -435,6 +444,43 @@ class CopyHead(nn.Module):
         return P
 
 
+class ProductKeyMemory(nn.Module):
+    """Product-key memory: n_sub^2 value rows, `heads` queries; each head scores the two query halves against n_sub
+    half-keys each, combines the top-k x top-k candidates, keeps the top-k, and reads a softmax-weighted sum of their
+    value rows. Output projection starts at zero (the layer starts as a no-op)."""
+
+    def __init__(self, d: int, n_sub: int, heads: int, topk: int, dk: int):
+        super().__init__()
+        self.n_sub, self.h, self.k, self.dk = n_sub, heads, topk, dk
+        self.norm = nn.RMSNorm(d)
+        self.q = nn.Linear(d, heads * dk, bias=False)
+        self.keys = nn.Parameter(torch.randn(heads, 2, n_sub, dk // 2) * (dk // 2) ** -0.5)
+        self.values = nn.Embedding(n_sub * n_sub, d)
+        nn.init.normal_(self.values.weight, std=d**-0.5)
+        self.out = nn.Linear(d, d, bias=False)
+        nn.init.zeros_(self.out.weight)
+        self.last_ids = None
+
+    def read(self, x: torch.Tensor):
+        """(..., d) -> entry ids (..., H, k), weights (..., H, k)."""
+        q = self.q(self.norm(x)).unflatten(-1, (self.h, 2, self.dk // 2))
+        q = F.normalize(q.float(), dim=-1)
+        s = torch.einsum("...hcd,hcnd->...hcn", q, self.keys.float())  # (..., H, 2, n_sub)
+        v1, i1 = s[..., 0, :].topk(self.k, -1)
+        v2, i2 = s[..., 1, :].topk(self.k, -1)
+        cand = (v1[..., :, None] + v2[..., None, :]).flatten(-2)  # (..., H, k*k)
+        cid = (i1[..., :, None] * self.n_sub + i2[..., None, :]).flatten(-2)
+        sc, j = cand.topk(self.k, -1)
+        return cid.gather(-1, j), torch.softmax(sc * 8, -1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        ids, w = self.read(x)
+        self.last_ids = ids.detach()
+        v = self.values(ids)  # (..., H, k, d)
+        r = (w.to(v.dtype)[..., None] * v).sum(-2).mean(-2)
+        return self.out(r.to(x.dtype))
+
+
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
     states = states or [None] * len(blocks)
     new = []
@@ -529,6 +575,9 @@ class SpaceHNet(nn.Module):
             self.loop_proj = nn.Linear(cfg.d_main, cfg.d_main, bias=False)
             nn.init.zeros_(self.loop_proj.weight)
             self.loop_gate = nn.Linear(cfg.d_main, 1)
+        self.pk = None
+        if cfg.pk_mem:
+            self.pk = ProductKeyMemory(cfg.d_main, cfg.pk_mem, cfg.pk_heads, cfg.pk_topk, cfg.pk_dk)
         self.ngram = None
         if cfg.ngram_table:
             from lilbits.models.ngram import NgramMemory
@@ -638,7 +687,14 @@ class SpaceHNet(nn.Module):
             pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == Pc), Pc + Kc,
                               torch.where(pid > Pc, pid + Kc, pid))  # fmt: skip
             think_at = (P, Kv)
-        if think_at is None:
+        if think_at is None and self.pk is not None:  # main blocks [0, pk_layer], the memory, then the rest
+            L = self.cfg.pk_layer + 1
+            z, _ = _run(self.main[:L], u, None)
+            z = z + self.pk(z)
+            z, _ = _run(self.main[L:], z, None)
+            for _ in range(self.cfg.main_loops - 1):
+                z, _ = _run(self.main, z + u, None)
+        elif think_at is None:
             z, _ = _run(self.main, u, None)
             for _ in range(self.cfg.main_loops - 1):
                 inp = z + u
@@ -703,7 +759,10 @@ class SpaceHNet(nn.Module):
         zp, states = _run(self.main, pre, [(None, None, None, None)] * len(self.main))
         prev, outs = zp[:, A], []
         for k in range(K):
-            t = (self.think_proj(self.n_think(prev)) + self.think_emb)[:, None].to(pre.dtype)
+            t = self.think_proj(self.n_think(prev)) + self.think_emb
+            if getattr(self, "think_read_fn", None) is not None:  # one memory read per thought, queried by it
+                t = t + self.think_read_fn(prev).to(t.dtype)
+            t = t[:, None].to(pre.dtype)
             zt, new = _run(self.main, t, states)
             act = k < Kv
             states = [tuple(torch.where(act.view(B, *[1] * (a.dim() - 1)), a, o) for a, o in zip(ns, os_, strict=True))
@@ -745,6 +804,8 @@ class SpaceHNet(nn.Module):
                 z, _ = _run(self.main, seq, None)
             prev = z.gather(1, (P + k)[:, None, None].expand(B, 1, z.shape[-1]))
             t = self.think_proj(self.n_think(prev)) + self.think_emb
+            if getattr(self, "think_read_fn", None) is not None:
+                t = t + self.think_read_fn(prev[:, 0]).to(t.dtype)[:, None]
             new = seq.scatter(1, (P + 1 + k)[:, None, None].expand(B, 1, seq.shape[-1]), t.to(seq.dtype))
             seq = torch.where((k < Kv)[:, None, None], new, seq)
         z, _ = _run(self.main, seq, None)
