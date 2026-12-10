@@ -1,0 +1,71 @@
+{
+ "args": {
+  "src": "runs/par/h8/s12.pt",
+  "out": "runs/facts/table",
+  "steps": 2000,
+  "n_train": 1000,
+  "n_new": 200,
+  "no_table": false,
+  "rows": 64,
+  "lr": 0.001
+ },
+ "result": {
+  "train_facts": 1.0,
+  "new_facts": 0.9933333333333333,
+  "edited_facts": 0.99,
+  "edited_old_answer": 0.01,
+  "train_facts_no_table": 0.0033333333333333335
+ },
+ "log": [
+  {
+   "step": 200,
+   "loss": 0.3221,
+   "s": 19
+  },
+  {
+   "step": 400,
+   "loss": 0.0021,
+   "s": 33
+  },
+  {
+   "step": 600,
+   "loss": 0.0014,
+   "s": 48
+  },
+  {
+   "step": 800,
+   "loss": 0.0073,
+   "s": 65
+  },
+  {
+   "step": 1000,
+   "loss": 0.0001,
+   "s": 83
+  },
+  {
+   "step": 1200,
+   "loss": 0.0002,
+   "s": 100
+  },
+  {
+   "step": 1400,
+   "loss": 0.0001,
+   "s": 116
+  },
+  {
+   "step": 1600,
+   "loss": 0.0038,
+   "s": 131
+  },
+  {
+   "step": 1800,
+   "loss": 0.0022,
+   "s": 146
+  },
+  {
+   "step": 2000,
+   "loss": 0.0,
+   "s": 162
+  }
+ ]
+}
