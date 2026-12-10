@@ -1,6 +1,6 @@
 # Fact memory: facts only in an editable text table (2026-12-09)
 
-`examples/24_fact_memory.py`, 8-head 10M base (runs/par/h8/s12.pt). 3,000 synthetic facts (1,000 names x 3 (name, verb,
+`examples/25_fact_memory.py`, 8-head 10M base (runs/par/h8/s12.pt). 3,000 synthetic facts (1,000 names x 3 (name, verb,
 thing) from Reasoning Gym's needle vocabulary) stored only in a table keyed by the exact word pair (name, verb). Values
 = the model's own encoding of the answer text (byte encoder state after " thing ", up-projected like a main input),
 recomputed from the current weights; a gated projection adds the matched value to the main input at the answer's

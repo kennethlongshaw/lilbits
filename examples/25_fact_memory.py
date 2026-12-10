@@ -14,7 +14,7 @@ answer is to read the table. Evaluated on
     edited facts   (trained facts whose answers are changed in the table after training)
 against the same model fine-tuned without the table (chance ~1 / 247 things).
 
-    uv run --extra fast python examples/24_fact_memory.py runs/par/h8/s12.pt runs/facts/a
+    uv run --extra fast python examples/25_fact_memory.py runs/par/h8/s12.pt runs/facts/a
 """
 
 from __future__ import annotations

@@ -87,7 +87,7 @@ class SpaceHNetConfig:
     ngram_dim: int = 64
     # fact_memory: a gated input for text-encoded memory values. Each forward, if `fact_fn` is set, it is called with
     # (bytes, patch ids, patch count) and returns (B, n, d_main) value vectors (zero where no entry matches) that are
-    # projected and added to the main input (examples/24_fact_memory.py). Torch only.
+    # projected and added to the main input (examples/25_fact_memory.py). Torch only.
     fact_memory: bool = False
     copy_head: bool = False
     copy_dk: int = 64
