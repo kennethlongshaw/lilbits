@@ -1,0 +1,6 @@
+{"recipe": "h8 base recipe, 9401 steps; + moe_experts=16 (SwiGLU 320->1280, top-2, after main block 3, Switch balance 0.01)",
+ "wikitext103_test_bpb": {"base": 1.389, "free_moe": 1.346, "decodable_moe": 1.389, "free_pk_memory": 1.387, "decodable_pk_memory": 1.391},
+ "train_bpb_final": {"base": 1.0812, "free_moe": 1.0323, "decodable_moe": 1.0824},
+ "wall_s": {"base": 2783, "free_moe": 3734, "decodable_moe": 4435},
+ "decodability_expert_outputs": {"free_moe": {"cos_mean": 0.028, "cos_gt_0.8": 0.0}, "decodable_moe": {"cos_mean": 0.669, "cos_gt_0.8": 0.672}},
+ "decodable_moe_samples": "each expert's output decodes to (nearly) one fixed word for every input: 'indicate', 'in', 'High', 're' - the cycle loss collapses experts to constants"}

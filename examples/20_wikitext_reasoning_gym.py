@@ -120,7 +120,7 @@ def build(cfg: dict):
 def load(path: str):
     ck = torch.load(path, weights_only=False)
     m = build(ck["cfg"])
-    m.load_state_dict(ck["state"])
+    m.load_state_dict({k: v for k, v in ck["state"].items() if not k.startswith("pk_render.")})  # renderer: ex 29
     return m.eval(), ck
 
 

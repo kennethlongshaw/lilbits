@@ -339,13 +339,18 @@ def pk_decodable(model, cfg: dict, every: int = 4, render_w: float = 0.1, cycle_
     rng = _random.Random(1)
 
     def aux(model, x, step):
-        if step % every or model.pk.last_ids is None:
+        mem = model.moe if model.moe is not None else model.pk
+        if step % every or mem.last_ids is None:
             return
         with torch.autocast("cuda", dtype=torch.bfloat16):
             loss = render_w * ex29.render_loss(model, ex29.words_of(x, rng, 256))
-            ids = model.pk.last_ids.flatten().unique()
-            ids = ids[torch.randperm(len(ids), device=dev)[:n]]
-            v = model.pk.values(ids).float()
+            if model.moe is not None:  # expert outputs on sampled inputs (each input's first-choice expert)
+                xs, es = model.moe.last_x[:n], model.moe.last_sel[:n, 0]
+                v = torch.cat([model.moe.expert(e, xs[es == e]) for e in es.unique().tolist()]).float()
+            else:
+                ids = model.pk.last_ids.flatten().unique()
+                ids = ids[torch.randperm(len(ids), device=dev)[:n]]
+                v = model.pk.values(ids).float()
             with torch.no_grad():
                 u = ex29.encode_text(model, [t or b"?" for t in ex29.render(model, v.detach())]).float()
             loss = loss + cycle_w * ((v - u) ** 2).sum(-1).mean() / (u**2).sum(-1).mean()
@@ -390,7 +395,7 @@ def cmd_pretrain(a) -> dict:
             cfg[k] = v
     torch.manual_seed(S1["seed"])
     model = ex20.build(cfg).to(dev)
-    if getattr(a, "pk_decodable", False):  # example 29's renderer + cycle loss keep the memory's values decodable
+    if getattr(a, "pk_decodable", False):  # pk or moe: example 29's renderer + cycle loss keep the memory's values decodable
         model, S1["aux_fn"] = pk_decodable(model, cfg)
     n_params = sum(p.numel() for p in model.parameters())
     d = stage_data(dev, tools=bool(S1.get("tools_frac")))

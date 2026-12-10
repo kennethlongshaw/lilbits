@@ -102,6 +102,14 @@ class SpaceHNetConfig:
     pk_heads: int = 4
     pk_topk: int = 8
     pk_dk: int = 128
+    # moe_experts > 0: a top-k routed mixture of SwiGLU experts in the same slot (after main block moe_layer) instead
+    # of the product-key memory; experts write into a text-encodable space, out-projected (zero-init) to the residual,
+    # so their outputs can be rendered to text (example 34); moe_balance: Switch load-balancing loss weight
+    moe_experts: int = 0
+    moe_topk: int = 2
+    moe_hidden: int = 1280
+    moe_layer: int = 3
+    moe_balance: float = 0.01
     copy_head: bool = False
     copy_dk: int = 64
     copy_shifts: int = 8
@@ -444,6 +452,46 @@ class CopyHead(nn.Module):
         return P
 
 
+class MoELayer(nn.Module):
+    """Top-k routed SwiGLU experts. Each expert's output v_e(x) lives in a text-encodable space (the main input space,
+    where the byte encoder puts text); the layer returns out(sum_k w_k v_k(x)), out zero-init. Keeps the last call's
+    expert choices (last_ids), a sample of normalized inputs (last_x) for re-computing outputs, and the balance loss."""
+
+    def __init__(self, d, experts, topk, hidden):
+        super().__init__()
+        self.E, self.k = experts, topk
+        self.norm = nn.RMSNorm(d)
+        self.router = nn.Linear(d, experts, bias=False)
+        self.w1 = nn.Parameter(torch.randn(experts, d, hidden) * d**-0.5)
+        self.w3 = nn.Parameter(torch.randn(experts, d, hidden) * d**-0.5)
+        self.w2 = nn.Parameter(torch.randn(experts, hidden, d) * hidden**-0.5)
+        self.out = nn.Linear(d, d)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+        self.last_ids = self.last_x = self.aux = None
+
+    def expert(self, e: int, x: torch.Tensor) -> torch.Tensor:
+        return (F.silu(x @ self.w1[e].to(x.dtype)) * (x @ self.w3[e].to(x.dtype))) @ self.w2[e].to(x.dtype)
+
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        shp = z.shape
+        x = self.norm(z).reshape(-1, shp[-1])
+        pr = torch.softmax(self.router(x).float(), -1)
+        w, ids = pr.topk(self.k, -1)
+        w = w / w.sum(-1, keepdim=True)
+        y = torch.zeros_like(x)
+        for e in range(self.E):
+            r, c = (ids == e).nonzero(as_tuple=True)
+            if len(r):
+                y.index_add_(0, r, (self.expert(e, x[r]) * w[r, c, None]).to(y.dtype))
+        f = torch.zeros(self.E, device=z.device).index_add_(0, ids.flatten(), torch.ones(ids.numel(), device=z.device))
+        self.aux = self.E * ((f / ids.numel()) * pr.mean(0)).sum()  # Switch load balancing
+        self.last_ids = ids.detach()
+        sel = torch.randperm(len(x), device=x.device)[:512]
+        self.last_x, self.last_sel = x[sel].detach(), ids[sel].detach()
+        return self.out(y).reshape(shp)
+
+
 class ProductKeyMemory(nn.Module):
     """Product-key memory: n_sub^2 value rows, `heads` queries; each head scores the two query halves against n_sub
     half-keys each, combines the top-k x top-k candidates, keeps the top-k, and reads a softmax-weighted sum of their
@@ -578,6 +626,7 @@ class SpaceHNet(nn.Module):
         self.pk = None
         if cfg.pk_mem:
             self.pk = ProductKeyMemory(cfg.d_main, cfg.pk_mem, cfg.pk_heads, cfg.pk_topk, cfg.pk_dk)
+        self.moe = MoELayer(cfg.d_main, cfg.moe_experts, cfg.moe_topk, cfg.moe_hidden) if cfg.moe_experts else None
         self.ngram = None
         if cfg.ngram_table:
             from lilbits.models.ngram import NgramMemory
@@ -687,7 +736,12 @@ class SpaceHNet(nn.Module):
             pid = torch.where((ar[None] >= m_pos[:, None]) & (pid == Pc), Pc + Kc,
                               torch.where(pid > Pc, pid + Kc, pid))  # fmt: skip
             think_at = (P, Kv)
-        if think_at is None and self.pk is not None:  # main blocks [0, pk_layer], the memory, then the rest
+        if think_at is None and self.moe is not None:  # main blocks [0, moe_layer], the experts, then the rest
+            L = self.cfg.moe_layer + 1
+            z, _ = _run(self.main[:L], u, None)
+            z = z + self.moe(z)
+            z, _ = _run(self.main[L:], z, None)
+        elif think_at is None and self.pk is not None:  # main blocks [0, pk_layer], the memory, then the rest
             L = self.cfg.pk_layer + 1
             z, _ = _run(self.main[:L], u, None)
             z = z + self.pk(z)
@@ -758,7 +812,15 @@ class SpaceHNet(nn.Module):
         pre = torch.where((i >= pad[:, None])[..., None], pre, 0)
         zp, states = _run(self.main, pre, [(None, None, None, None)] * len(self.main))
         prev, outs = zp[:, A], []
-        for k in range(K):
+        if getattr(self, "think_stream_fn", None) is not None:  # thoughts = spliced memory entries, a loop at a time
+            k = 0  # think_stream_fn(prev) -> (B, S, d): the next S main inputs (every row takes all K slots)
+            while k < K:
+                t = self.think_stream_fn(prev)[:, : K - k].to(pre.dtype)
+                zt, states = _run(self.main, t, states)
+                prev = zt[:, -1]
+                outs += list(zt.unbind(1))
+                k += t.shape[1]
+        for k in range(0 if getattr(self, "think_stream_fn", None) is not None else K):
             t = self.think_proj(self.n_think(prev)) + self.think_emb
             if getattr(self, "think_read_fn", None) is not None:  # one memory read per thought, queried by it
                 t = t + self.think_read_fn(prev).to(t.dtype)
@@ -850,6 +912,9 @@ class SpaceHNet(nn.Module):
         if "ratio_loss2" in st:
             r = st["ratio_loss2"]
             ce = ce + self.cfg.inner_ratio_weight * (r - r.detach())
+        if self.moe is not None and self.training and self.moe.aux is not None:
+            a = self.moe.aux
+            ce = ce + self.cfg.moe_balance * (a - a.detach())
         if "hidden" in st:  # multi-byte prediction: head k predicts byte t+1+k (training only)
             y, aux = st.pop("hidden"), 0.0
             for k, head in enumerate(self.mtp_heads, 1):
