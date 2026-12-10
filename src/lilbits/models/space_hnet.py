@@ -594,7 +594,9 @@ class SpaceHNet(nn.Module):
 
             u = self.ngram(u, patch_word_hashes(x, pid, n))
         if self.fact_proj is not None and self.fact_fn is not None:  # + gated memory values (text-encoded)
-            v = self.fact_fn(x, pid, n).to(u.dtype)
+            # a fact_fn with `wants_u` also gets the main input (for learned queries over encoded keys)
+            v = (self.fact_fn(x, pid, n, u) if getattr(self.fact_fn, "wants_u", False) else self.fact_fn(x, pid, n))
+            v = v.to(u.dtype)
             u = u + torch.sigmoid(self.fact_gate(self.fact_n(u))) * self.fact_proj(v)
         Kv = self.think_k if self.cfg.think else 0  # int, or a (B,) tensor of per-row thought counts
         K = (int(Kv.max()) if B else 0) if torch.is_tensor(Kv) else int(Kv)  # an int needs no device sync
