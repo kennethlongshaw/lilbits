@@ -29,3 +29,15 @@ of the extra entries memorize training-text phrases that do not recur in the tes
 split (unseen conversations) it gains a lot (0.596 vs 0.664 vs 0.762): tool-call text reuses the same phrases (field
 names, JSON structure), so a table built from that domain transfers. More entries pay where phrases repeat across
 documents; for open-domain prose, entry selection by predictiveness may matter more than count.
+
+## Agent pipeline on the big-table model (4 logic tasks, LILBITS_TASKS=logic; runs/ngram/pipe)
+
+| | 3b SFT L0 / L1 / L2 / L3 | GRPO 400 L0 / L1 / L2 / L3 |
+|---|---|---|
+| 8-head control (runs/par/h8) | 58 / 48 / 30 / 22 | 71 / 54 / 39 / 35 |
+| + big n-gram table | 50 / 40 / 35 / 36 | 72 / 54 / 41 / 35 |
+
+Paired McNemar after GRPO: every level a tie (p = 0.78, 1, 0.36, 1). By task the table model is better on circuits
+(93 / 96 / 90 / 90 vs 75 / 81 / 80 / 88) and worse on sudoku (65 / 38 / 14 / 6 vs 83 / 45 / 16 / 9). The bpb gain
+(1.326 vs 1.389) does not turn into reasoning accuracy at 10M; it trades sudoku (digit grids, no word n-grams) for
+circuits.
