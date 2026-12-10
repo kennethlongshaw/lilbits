@@ -85,6 +85,9 @@ class SpaceHNetConfig:
     # 22_agent_pipeline.py ngram-build); its learned embeddings (ngram_dim) are added, gated, to the main input
     ngram_table: str = ""
     ngram_dim: int = 64
+    ngram_text: bool = False  # values = the model's encoding of each entry's next-word text (NgramMemory text mode)
+    ngram_delta: float = 0.0  # > 0 (text mode): + learned per-entry corrections, penalized by this weight
+    ngram_delta_drop: float = 0.0  # training: drop each read's correction with this probability (edit robustness)
     # fact_memory: a gated input for text-encoded memory values. Each forward, if `fact_fn` is set, it is called with
     # (bytes, patch ids, patch count) and returns (B, n, d_main) value vectors (zero where no entry matches) that are
     # projected and added to the main input (examples/25_fact_memory.py). Torch only.
@@ -102,6 +105,10 @@ class SpaceHNetConfig:
     pk_heads: int = 4
     pk_topk: int = 8
     pk_dk: int = 128
+    pk_gate: bool = False  # memory+ (Berges et al. 2024): out(read * silu(gate(x)))
+    pk_bn: bool = False  # BatchNorm on the queries (Lample et al. 2019: more entries used)
+    pk_vlr: float = 1.0  # value learning-rate multiplier, values without weight decay (UltraMem: values learn faster)
+    pk_klr: float = 1.0  # half-key learning-rate multiplier, without weight decay
     # moe_experts > 0: a top-k routed mixture of SwiGLU experts in the same slot (after main block moe_layer) instead
     # of the product-key memory; experts write into a text-encodable space, out-projected (zero-init) to the residual,
     # so their outputs can be rendered to text (example 34); moe_balance: Switch load-balancing loss weight
@@ -497,11 +504,13 @@ class ProductKeyMemory(nn.Module):
     half-keys each, combines the top-k x top-k candidates, keeps the top-k, and reads a softmax-weighted sum of their
     value rows. Output projection starts at zero (the layer starts as a no-op)."""
 
-    def __init__(self, d: int, n_sub: int, heads: int, topk: int, dk: int):
+    def __init__(self, d: int, n_sub: int, heads: int, topk: int, dk: int, gate: bool = False, bn: bool = False):
         super().__init__()
         self.n_sub, self.h, self.k, self.dk = n_sub, heads, topk, dk
         self.norm = nn.RMSNorm(d)
         self.q = nn.Linear(d, heads * dk, bias=False)
+        self.bn = nn.BatchNorm1d(heads * dk) if bn else None
+        self.gate = nn.Linear(d, d, bias=False) if gate else None
         self.keys = nn.Parameter(torch.randn(heads, 2, n_sub, dk // 2) * (dk // 2) ** -0.5)
         self.values = nn.Embedding(n_sub * n_sub, d)
         nn.init.normal_(self.values.weight, std=d**-0.5)
@@ -511,7 +520,10 @@ class ProductKeyMemory(nn.Module):
 
     def read(self, x: torch.Tensor):
         """(..., d) -> entry ids (..., H, k), weights (..., H, k)."""
-        q = self.q(self.norm(x)).unflatten(-1, (self.h, 2, self.dk // 2))
+        q = self.q(self.norm(x))
+        if self.bn is not None:
+            q = self.bn(q.flatten(0, -2).float()).reshape(q.shape)
+        q = q.unflatten(-1, (self.h, 2, self.dk // 2))
         q = F.normalize(q.float(), dim=-1)
         s = torch.einsum("...hcd,hcnd->...hcn", q, self.keys.float())  # (..., H, 2, n_sub)
         v1, i1 = s[..., 0, :].topk(self.k, -1)
@@ -525,8 +537,10 @@ class ProductKeyMemory(nn.Module):
         ids, w = self.read(x)
         self.last_ids = ids.detach()
         v = self.values(ids)  # (..., H, k, d)
-        r = (w.to(v.dtype)[..., None] * v).sum(-2).mean(-2)
-        return self.out(r.to(x.dtype))
+        r = (w.to(v.dtype)[..., None] * v).sum(-2).mean(-2).to(x.dtype)
+        if self.gate is not None:
+            r = r * F.silu(self.gate(self.norm(x)))
+        return self.out(r)
 
 
 def _run(blocks: nn.ModuleList, x: torch.Tensor, states: list | None):
@@ -625,14 +639,15 @@ class SpaceHNet(nn.Module):
             self.loop_gate = nn.Linear(cfg.d_main, 1)
         self.pk = None
         if cfg.pk_mem:
-            self.pk = ProductKeyMemory(cfg.d_main, cfg.pk_mem, cfg.pk_heads, cfg.pk_topk, cfg.pk_dk)
+            self.pk = ProductKeyMemory(cfg.d_main, cfg.pk_mem, cfg.pk_heads, cfg.pk_topk, cfg.pk_dk, cfg.pk_gate, cfg.pk_bn)
         self.moe = MoELayer(cfg.d_main, cfg.moe_experts, cfg.moe_topk, cfg.moe_hidden) if cfg.moe_experts else None
         self.ngram = None
         if cfg.ngram_table:
             from lilbits.models.ngram import NgramMemory
 
             tb = torch.load(cfg.ngram_table, weights_only=False)
-            self.ngram = NgramMemory(tb["t1"], tb["t2"], cfg.d_main, cfg.ngram_dim)
+            self.ngram = NgramMemory(tb["t1"], tb["t2"], cfg.d_main, cfg.ngram_dim, cfg.ngram_text, cfg.ngram_delta > 0)
+            self.ngram.drop = cfg.ngram_delta_drop
         self.pool = None
         self.pool_score = nn.Linear(do, cfg.pool_attn) if cfg.patch_pool and cfg.pool_attn else None
         if cfg.patch_pool:
@@ -915,6 +930,9 @@ class SpaceHNet(nn.Module):
         if self.moe is not None and self.training and self.moe.aux is not None:
             a = self.moe.aux
             ce = ce + self.cfg.moe_balance * (a - a.detach())
+        if self.ngram is not None and self.training and getattr(self.ngram, "aux", None) is not None:
+            a = self.ngram.aux  # gradient only: the returned loss stays pure CE
+            ce = ce + self.cfg.ngram_delta * (a - a.detach())
         if "hidden" in st:  # multi-byte prediction: head k predicts byte t+1+k (training only)
             y, aux = st.pop("hidden"), 0.0
             for k, head in enumerate(self.mtp_heads, 1):

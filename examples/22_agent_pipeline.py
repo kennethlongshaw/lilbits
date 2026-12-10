@@ -164,13 +164,18 @@ def make_opt(model, hp: dict):
     # is applied up to K times in a row destabilize SFT (small test: loss 5.5 vs 1.2 after 60 steps)
     # product-key memory values (pk.values) are lookups too: AdamW
     mu = [q for n, q in model.named_parameters()
-          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b", "e1", "e2", "values")
+          if q.dim() == 2 and n.split(".")[-2] not in ("embed", "a", "b", "e1", "e2", "values") and not n.startswith("ngram.d")
           and not n.startswith(("think_proj", "halt"))]  # n-gram tables (ngram.e1 / e2) are lookups: AdamW
     ids = {id(q) for q in mu}
+    pk, mc = getattr(model, "pk", None), getattr(model, "cfg", None)
+    special = [] if pk is None else [(q, getattr(mc, f, 1.0)) for q, f in ((pk.values.weight, "pk_vlr"), (pk.keys, "pk_klr"))
+                                     if getattr(mc, f, 1.0) != 1.0]
+    ids |= {id(q) for q, _ in special}
     rest = [q for q in model.parameters() if id(q) not in ids]
+    groups = [{"params": rest}] + [{"params": [q], "lr_mult": m, "weight_decay": 0.0} for q, m in special]
     return MultiOpt(DeepSeekMuon(mu, lr=hp["lr"], weight_decay=hp.get("muon_wd", hp["wd"]), compile_ns=bool(hp.get("compile")),
                                  cuda_graph=bool(hp.get("compile"))),
-                    torch.optim.AdamW(rest, lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True))
+                    torch.optim.AdamW(groups, lr=hp["lr"], betas=(0.9, 0.95), weight_decay=hp["wd"], fused=True))
 
 
 def opt_cost(opt) -> dict:
@@ -238,8 +243,8 @@ def lm_stage(model, hp: dict, d: dict, steps: int, log_every: int, compile_: boo
                     rows.append(data[ix + torch.arange(L + 1, device=dev)])
             x = torch.cat(rows).long()
             for grp in opt.param_groups:
-                grp["lr"] = (hp["lr_fn"](step - 1, steps) if "lr_fn" in hp
-                             else ex20.fl.lr_at(step - 1, steps, hp["lr"], hp.get("warmup", 0.05)))
+                grp["lr"] = grp.get("lr_mult", 1.0) * (hp["lr_fn"](step - 1, steps) if "lr_fn" in hp
+                                                       else ex20.fl.lr_at(step - 1, steps, hp["lr"], hp.get("warmup", 0.05)))
             mb = hp.get("micro_bytes", len(x) * L)
             mb = mb.get(L, min(mb.values())) if isinstance(mb, dict) else mb  # per window length (from `tune mem`)
             k = max(1, len(x) * L // mb)  # gradient accumulation over k micro-batches
@@ -359,6 +364,32 @@ def pk_decodable(model, cfg: dict, every: int = 4, render_w: float = 0.1, cycle_
     return model, aux
 
 
+def encode_text(model, texts: list[bytes]) -> torch.Tensor:
+    """Text -> the main input space (example 29): byte encoder over " text ", last state, up-projected. (N, d)."""
+    from lilbits.models.space_hnet import _run
+
+    dev = next(model.parameters()).device
+    seqs = [b" " + t + b" " for t in texts]
+    x = torch.zeros(len(seqs), max(map(len, seqs)), dtype=torch.long, device=dev)
+    for i, s in enumerate(seqs):
+        x[i, : len(s)] = torch.tensor(list(s), device=dev)
+    last = torch.tensor([len(s) - 1 for s in seqs], device=dev)
+    h, _ = _run(model.encoder, model._embed(x), None)
+    return model.up(model.n_up(h[torch.arange(len(seqs), device=dev), last]))
+
+
+def ngram_refresh(model, every: int = 250):
+    """aux_fn for a text-valued n-gram table: at step 1 and every `every` steps, re-encode all entries' next words."""
+    ng = getattr(model, "ngram", None) or model._orig_mod.ngram
+
+    def aux(m, x, step):
+        if step == 1 or step % every == 0:
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+                ng.refresh(lambda t: encode_text(m, t))
+
+    return aux
+
+
 def cmd_pretrain(a) -> dict:
     """Stage 1: WikiText-103 + world prose, windows of 128-1,024 bytes, steps from bytes per parameter."""
     dev = ex20.device()
@@ -397,6 +428,8 @@ def cmd_pretrain(a) -> dict:
     model = ex20.build(cfg).to(dev)
     if getattr(a, "pk_decodable", False):  # pk or moe: example 29's renderer + cycle loss keep the memory's values decodable
         model, S1["aux_fn"] = pk_decodable(model, cfg)
+    if cfg.get("ngram_text"):  # text-valued n-gram table: re-encode every entry from the current weights
+        S1["aux_fn"] = ngram_refresh(model, every=getattr(a, "refresh_every", 250))
     n_params = sum(p.numel() for p in model.parameters())
     d = stage_data(dev, tools=bool(S1.get("tools_frac")))
     steps = a.steps or math.ceil(S1["bytes_per_param"] * n_params / S1["bytes_per_step"])

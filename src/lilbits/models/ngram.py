@@ -201,15 +201,31 @@ class NgramMemory(nn.Module):
     """Learned embeddings for the unigram and bigram tables, read at each patch boundary for the two words just
     completed, gated and projected to the main network's width."""
 
-    def __init__(self, t1: NgramTable, t2: NgramTable, d_main: int, d_emb: int = 64):
+    def __init__(self, t1: NgramTable, t2: NgramTable, d_main: int, d_emb: int = 64, text: bool = False,
+                 delta: bool = False):
         super().__init__()
         self.t1, self.t2 = t1, t2
-        self.e1 = nn.Embedding(len(t1.keys) + 1, d_emb)
-        self.e2 = nn.Embedding(len(t2.keys) + 1, d_emb)
-        for e in (self.e1, self.e2):
-            nn.init.normal_(e.weight, std=0.02)
-            with torch.no_grad():
-                e.weight[0].zero_()
+        # text=True: no learned values. Each entry's value is the model's own encoding of its stored next-word text
+        # (buffers v1 / v2, filled by refresh(encode) from the current weights), so every value decodes to text and
+        # an edit is NgramTable.set + refresh
+        self.text = text
+        if text:
+            self.register_buffer("v1", torch.zeros(len(t1.keys) + 1, d_main))
+            self.register_buffer("v2", torch.zeros(len(t2.keys) + 1, d_main))
+            d_emb = d_main
+        else:
+            self.e1 = nn.Embedding(len(t1.keys) + 1, d_emb)
+            self.e2 = nn.Embedding(len(t2.keys) + 1, d_emb)
+            for e in (self.e1, self.e2):
+                nn.init.normal_(e.weight, std=0.02)
+                with torch.no_grad():
+                    e.weight[0].zero_()
+        # delta=True (text mode): "prefill and adjust": value = encoded text + a learned correction (zero-init,
+        # penalized in SpaceHNet.loss by ngram_delta); an edit re-encodes the text and zeroes that row's correction
+        self.d1 = nn.Parameter(torch.zeros(len(t1.keys) + 1, d_main)) if text and delta else None
+        self.d2 = nn.Parameter(torch.zeros(len(t2.keys) + 1, d_main)) if text and delta else None
+        self.aux = None
+        self.drop = 0.0  # set by SpaceHNet from ngram_delta_drop
         self.n = nn.RMSNorm(d_main)
         self.proj = nn.Linear(2 * d_emb, d_main, bias=False)
         nn.init.zeros_(self.proj.weight)  # starts as a no-op
@@ -252,10 +268,35 @@ class NgramMemory(nn.Module):
         b = self._lookup(pair_hashes(prev2, prev1), self.k2_sorted, self.k2_ids) * ((prev1 != 0) & (prev2 != 0))
         return u, b
 
+    @torch.no_grad()
+    def refresh(self, encode, chunk: int = 4096) -> None:
+        """text mode: v1 / v2 rows = encode(list of bytes) -> (N, d_main) of each entry's next word (row 0 and entries
+        without a next word stay zero)."""
+        for v, t in ((self.v1, self.t1), (self.v2, self.t2)):
+            rows = [i + 1 for i, w in enumerate(t.next_word) if w]
+            if len(v) < len(t.keys) + 1:  # entries added since: grow
+                v.data = torch.cat([v, v.new_zeros(len(t.keys) + 1 - len(v), v.shape[1])])
+            for j in range(0, len(rows), chunk):
+                r = rows[j : j + chunk]
+                v[torch.tensor(r, device=v.device)] = encode([t.next_word[i - 1] for i in r]).float()
+
     def forward(self, u_in: torch.Tensor, wh: torch.Tensor) -> torch.Tensor:
         """Main-network input u_in (B, n, d_main) + gate * proj([e1(w_{-1}); e2(w_{-2}, w_{-1})])."""
         i1, i2 = self.ids(wh)
-        e = torch.cat([self.e1(i1), self.e2(i2)], -1).to(u_in.dtype)
+        if self.text:
+            a, b = self.v1[i1], self.v2[i2]
+            if self.d1 is not None:
+                c1, c2 = self.d1[i1], self.d2[i2]
+                # relative size of the corrections actually read (entries hit this batch)
+                self.aux = ((c1**2).sum(-1).mean() / (a**2).sum(-1).mean().clamp_min(1e-6)
+                            + (c2**2).sum(-1).mean() / (b**2).sum(-1).mean().clamp_min(1e-6))
+                if self.training and self.drop > 0:  # correction dropout: the text value alone must also work
+                    c1 = c1 * (torch.rand(c1.shape[:-1], device=c1.device) >= self.drop)[..., None]
+                    c2 = c2 * (torch.rand(c2.shape[:-1], device=c2.device) >= self.drop)[..., None]
+                a, b = a + c1, b + c2
+            e = torch.cat([a, b], -1).to(u_in.dtype)
+        else:
+            e = torch.cat([self.e1(i1), self.e2(i2)], -1).to(u_in.dtype)
         g = torch.sigmoid(self.gate(self.n(u_in)))
         return u_in + g * self.proj(e)
 
