@@ -8,12 +8,17 @@ Names: reasoning_gym's needle names. Answer words: ordinary WikiText words (lowe
 pretraining unigram table, skipping the most common function words), each tagged with a frequency band
 (0 = most frequent quarter of the pool .. 3 = least) so evaluation can be stratified by fold and band.
 
+Splits: k training folds (the SFT rounds) plus one validation group (model selection, early stopping, the
+"steps to learn a round" probe) and one test group (touched once, at the end). All k + 2 groups are disjoint in names
+and answer words, so validation and test are new in both ways to every round.
+
 Inside a fold, names are split again into `train` and `holdout` (new names, the fold's answer words): a round trains
 on a fold's train names, its holdout names measure new names with seen answers.
 
     from lilbits.fact_folds import FactFolds
     ff = FactFolds.build(k=5, seed=0)          # or FactFolds.load("datasets/factfolds/k5_s0.json")
-    ff.fold(0).train / .holdout / .answers   # one fold
+    ff.fold(0).train / .holdout / .answers   # one training fold
+    ff.val, ff.test                          # validation / test groups (Fold objects, same fields)
     ff.split(2)                              # (train folds, test fold), the usual k-fold use
     ff.stratified(300, folds=[0, 1])         # equal facts per (fold, band) cell
     ff.whole()                               # every fact
@@ -55,7 +60,9 @@ class Fold:
 
 @dataclass
 class FactFolds:
-    folds: list[Fold]
+    folds: list[Fold]  # training folds
+    val: Fold
+    test: Fold
     verbs: list[str]
     band_of: dict[str, int]  # answer word -> frequency band
     meta: dict
@@ -84,15 +91,16 @@ class FactFolds:
         rng.shuffle(names)
         # answers: deal each band round-robin into folds, so every fold has the same band mix
         by_band = [[w for w in words if band_of[w] == b] for b in range(4)]
-        fold_ans: list[list[str]] = [[] for _ in range(k)]
+        g = k + 2  # k training folds, validation, test
+        fold_ans: list[list[str]] = [[] for _ in range(g)]
         for ws in by_band:
             ws = ws[:]
             rng.shuffle(ws)
             for i, w in enumerate(ws):
-                fold_ans[i % k].append(w)
+                fold_ans[i % g].append(w)
         folds = []
-        for j in range(k):
-            ns = names[j::k]
+        for j in range(g):
+            ns = names[j::g]
             n_hold = round(len(ns) * holdout)
             fold = Fold(j, ns, sorted(fold_ans[j]))
             for i, nm in enumerate(ns):
@@ -100,23 +108,32 @@ class FactFolds:
                     a = rng.choice(fold.answers)
                     fold.facts.append(Fact(nm, v, a, j, band_of[a], i < n_hold))
             folds.append(fold)
+        val, test = folds[k], folds[k + 1]
+        val.k, test.k = -1, -2
+        val.facts = [f._replace(fold=-1) for f in val.facts]
+        test.facts = [f._replace(fold=-2) for f in test.facts]
+        folds = folds[:k]
         meta = {"k": k, "seed": seed, "per_name": per_name, "n_answers": len(words), "skip_top": skip_top,
                 "holdout": holdout, "table": table}
-        return cls(folds, verbs, band_of, meta)
+        return cls(folds, val, test, verbs, band_of, meta)
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        def enc(f):
+            return {"k": f.k, "names": f.names, "answers": f.answers, "facts": [list(x) for x in f.facts]}
+
         out = {"meta": self.meta, "verbs": self.verbs, "band_of": self.band_of,
-               "folds": [{"k": f.k, "names": f.names, "answers": f.answers, "facts": [list(x) for x in f.facts]}
-                         for f in self.folds]}
+               "folds": [enc(f) for f in self.folds], "val": enc(self.val), "test": enc(self.test)}
         path.write_text(json.dumps(out))
 
     @classmethod
     def load(cls, path: str | Path) -> FactFolds:
         d = json.loads(Path(path).read_text())
-        folds = [Fold(f["k"], f["names"], f["answers"], [Fact(*x) for x in f["facts"]]) for f in d["folds"]]
-        return cls(folds, d["verbs"], d["band_of"], d["meta"])
+        def dec(f):
+            return Fold(f["k"], f["names"], f["answers"], [Fact(*x) for x in f["facts"]])
+
+        return cls([dec(f) for f in d["folds"]], dec(d["val"]), dec(d["test"]), d["verbs"], d["band_of"], d["meta"])
 
     # ---------------------------------------------------------------- views
     def fold(self, k: int) -> Fold:
@@ -142,10 +159,10 @@ class FactFolds:
 
     def summary(self) -> dict:
         return {"meta": self.meta, "verbs": len(self.verbs),
-                "folds": [{"k": f.k, "names": len(f.names), "answers": len(f.answers), "facts": len(f.facts),
+                "groups": [{"k": f.k, "names": len(f.names), "answers": len(f.answers), "facts": len(f.facts),
                            "train": len(f.train), "holdout": len(f.holdout),
                            "bands": [sum(self.band_of[a] == b for a in f.answers) for b in range(4)]}
-                          for f in self.folds]}
+                           for f in [*self.folds, self.val, self.test]]}
 
 
 if __name__ == "__main__":
@@ -162,8 +179,9 @@ if __name__ == "__main__":
     s = ff.summary()
     print(json.dumps(s, indent=1))
     # sanity: folds disjoint in names and answers
-    for i in range(a.k):
-        for j in range(i + 1, a.k):
-            assert not set(ff.folds[i].names) & set(ff.folds[j].names)
-            assert not set(ff.folds[i].answers) & set(ff.folds[j].answers)
+    gs = [*ff.folds, ff.val, ff.test]
+    for i in range(len(gs)):
+        for j in range(i + 1, len(gs)):
+            assert not set(gs[i].names) & set(gs[j].names)
+            assert not set(gs[i].answers) & set(gs[j].answers)
     print("saved", out, "| words e.g.", ff.folds[0].answers[:12])
