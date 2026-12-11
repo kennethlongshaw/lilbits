@@ -26,3 +26,21 @@ Edit test: 512 bigram entries (w1, w2) -> next word, prompt "The w1 w2 ", replac
 the edit re-encodes the new word into the entry and zeroes its correction. Corrections are ~5-8% of a value's size,
 but the model puts the information there (zeroing them all: +0.50 bpb). Edits move predictions about 1 bit, rarely
 flip them: in pretraining the table is a hint next to what the weights memorize.
+
+## Full length (9,401 steps): text values + corrections, 50% correction dropout (runs/ngtext/full)
+WikiText-103 test 1.344 bpb (no table 1.389, learned-value table 1.328); corrections zeroed 1.389.
+Edit test: new word +0.75 bits, old -0.65, new beats old 14.3% -> 18.4%.
+
+## Fine-tuning with facts in the same table (examples/34_table_sft.py, from runs/ngtext/full, 2,000 steps)
+1,000 trained names x 3 facts with answers redrawn every step, 200 new names added after training, WikiText replay.
+The whole table is re-encoded with the final weights before evaluation (an edit is a re-encode).
+| arm | trained facts, answers changed | new names | table off | WikiText bpb | word-pair edits flip |
+|---|---|---|---|---|---|
+| no refresh (stale values at eval, then refreshed) | 100% | 85% | 0.3% | 1.365 stale / 1.586 refreshed | 20% |
+| encoder grad, no refresh | 100% | 91% | 0% | 1.363 stale / 1.861 refreshed | |
+| **frozen encoder + up-projection, refresh every 200** | **100%** | **99.7%** | **0.3%** | **1.362** | 17.8% |
+| encoder grad + refresh every 200 | 100% | 99.7% | 0% | 1.389 | 19.3% |
+| refresh every 200 | 100% | 99.7% | 0.3% | 1.369 | 18.4% |
+
+Lesson: the encoder is the codec of the store. If fine-tuning moves it, every stored value goes stale and an edit
+(re-encode) no longer matches what the model learned to read; freezing it keeps the whole table editable.

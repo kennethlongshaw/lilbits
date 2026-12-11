@@ -226,6 +226,7 @@ class NgramMemory(nn.Module):
         self.d2 = nn.Parameter(torch.zeros(len(t2.keys) + 1, d_main)) if text and delta else None
         self.aux = None
         self.drop = 0.0  # set by SpaceHNet from ngram_delta_drop
+        self.override = None  # text mode: (bigram rows, values) used instead of v2 for those rows (example 34)
         self.n = nn.RMSNorm(d_main)
         self.proj = nn.Linear(2 * d_emb, d_main, bias=False)
         nn.init.zeros_(self.proj.weight)  # starts as a no-op
@@ -241,13 +242,22 @@ class NgramMemory(nn.Module):
 
     def sync(self) -> None:
         """After NgramTable.set added entries: grow the embeddings (new rows zero) and rebuild the key index."""
-        for e, t in ((self.e1, self.t1), (self.e2, self.t2)):
-            n = len(t.keys) + 1
-            if e.num_embeddings < n:
-                w = e.weight.data
-                e.weight = nn.Parameter(torch.cat([w, w.new_zeros(n - len(w), w.shape[1])]))
-                e.num_embeddings = n
-        dev = self.e1.weight.device
+        dev = self.proj.weight.device
+        if self.text:  # grow the value buffers and corrections (new rows zero; fill values with refresh)
+            for vn, dn, t in (("v1", "d1", self.t1), ("v2", "d2", self.t2)):
+                n, v = len(t.keys) + 1, getattr(self, vn)
+                if len(v) < n:
+                    setattr(self, vn, torch.cat([v, v.new_zeros(n - len(v), v.shape[1])]))
+                d = getattr(self, dn)
+                if d is not None and len(d) < n:
+                    setattr(self, dn, nn.Parameter(torch.cat([d.data, d.new_zeros(n - len(d), d.shape[1])])))
+        else:
+            for e, t in ((self.e1, self.t1), (self.e2, self.t2)):
+                n = len(t.keys) + 1
+                if e.num_embeddings < n:
+                    w = e.weight.data
+                    e.weight = nn.Parameter(torch.cat([w, w.new_zeros(n - len(w), w.shape[1])]))
+                    e.num_embeddings = n
         self._load_keys()
         for name in ("k1_sorted", "k1_ids", "k2_sorted", "k2_ids"):
             setattr(self, name, getattr(self, name).to(dev))
@@ -284,7 +294,10 @@ class NgramMemory(nn.Module):
         """Main-network input u_in (B, n, d_main) + gate * proj([e1(w_{-1}); e2(w_{-2}, w_{-1})])."""
         i1, i2 = self.ids(wh)
         if self.text:
-            a, b = self.v1[i1], self.v2[i2]
+            v2 = self.v2
+            if self.override is not None:  # (rows, values with grad): train the encoder through these entries
+                v2 = v2.index_put((self.override[0],), self.override[1].float())
+            a, b = self.v1[i1], v2[i2]
             if self.d1 is not None:
                 c1, c2 = self.d1[i1], self.d2[i2]
                 # relative size of the corrections actually read (entries hit this batch)
