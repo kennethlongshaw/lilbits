@@ -12,7 +12,9 @@ Each round r (fold order rotated by --seed):
     after   validation, fold r's held-out names, every earlier fold (forgetting), WikiText bpb
 End: the test group (by answer-frequency band) and with its entries cleared (table off), stratified over all folds.
 Encoder and up-projection are frozen (the table's codec stays valid). --shuffle-table is the control: every loaded
-entry gets another entry's answer, so the table carries no information.
+entry gets another entry's answer, so the table carries no information. --wide: one round on every fold's train names
+with answers redrawn from the whole pretraining word list (about 29K words) minus the validation and test answer words,
+so a closed answer set cannot be learned; validation / test answer words stay unseen.
 
     uv run --extra fast python examples/35_table_rounds.py runs/ngtext/full/s12.pt runs/tablerounds/s0 --seed 0
 """
@@ -63,6 +65,7 @@ def main():
     ap.add_argument("--replay", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--shuffle-table", action="store_true", help="control: loaded entries hold other entries' answers")
+    ap.add_argument("--wide", action="store_true", help="one round, answers from the whole word list (minus val/test)")
     a = ap.parse_args()
     dev = torch.device("cuda")
     out = Path(a.out)
@@ -140,11 +143,20 @@ def main():
         return round(tot / (n // 16) / LN2, 4)
 
     order = [(a.seed + i) % len(ff.folds) for i in range(len(ff.folds))]
-    res = {"order": order, "start": {"val": acc(ff.val.facts, a.n_eval)[0], "wiki_bpb": wiki_bpb()}}
+    if a.wide:
+        from lilbits.fact_folds import Fold
+
+        held = set(ff.val.answers) | set(ff.test.answers)
+        pool = sorted({s for (w,) in ng.t1.keys if w.isascii() and w.isalpha() and len(w) <= 12
+                       and (s := w.decode()) not in held})
+        merged = Fold(-3, [n for f in ff.folds for n in f.names], pool, [x for f in ff.folds for x in f.facts])
+        order = [-3]
+        res_pool = len(pool)
+    res = {"order": order, "answer_pool": res_pool if a.wide else None, "start": {"val": acc(ff.val.facts, a.n_eval)[0], "wiki_bpb": wiki_bpb()}}
     print(json.dumps(res), flush=True)
     rounds, t0 = [], time.perf_counter()
     for rnd, k in enumerate(order):
-        fold = ff.fold(k)
+        fold = merged if k == -3 else ff.fold(k)
         rec = {"round": rnd, "fold": k}
         rec["pre"], rec["pre_bands"] = acc(fold.facts, a.n_eval, seed=rnd)
         rec["pre_val"] = acc(ff.val.facts, a.n_eval)[0]
