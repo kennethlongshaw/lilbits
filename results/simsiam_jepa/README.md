@@ -1,6 +1,6 @@
 # SimSiam-JEPA pretraining: byte H-Net with a GDN main network (2026-12-23)
 
-Script: `examples/37_simsiam_jepa_hnet.py` (reuses `DynamicChunker`, `cap_patches`, `LocalByteAttention`,
+Script: `examples/38_simsiam_jepa_hnet.py` (reuses `DynamicChunker`, `cap_patches`, `LocalByteAttention`,
 `_gdn_stack` from `lilbits`). Checkpoints (`.pt`) are not committed.
 
 ## Model (833,944 deployed params; +41K training-only projector/predictor)
@@ -99,3 +99,40 @@ Steps 2000-3000 means:
 - The cone is not gone at weight 0.1 (||mean||^2 still 0.24, pairwise cos 0.37).
 - Held-out bpb was 0.08 worse than run 2 at every eval, still 0.11 better than run 1. One seed each, no `--jepa 0`
   control.
+
+## Optuna sweep (2026-12-24)
+`benchmarks/tune_simsiam_jepa.py`: TPE (multivariate, 8 startup trials) + median pruner (evals every 250 steps),
+4 workers x 1 CPU thread, 24 trials x 1,000 steps, objective held-out bpb. Each added term kept above a floor:
+jepa 0.1-1.0, var 0.03-0.5, cov 0.02-0.5, mean 0.02-0.5 (all log scale), Y length 1-3 chunks. Trial 0 was run 3's
+config. 14 trials completed, 10 pruned. All trials: `optuna/trials.json`.
+
+Top completed trials (collapse metrics are means over the last 500 steps):
+| trial | bpb @1000 | jepa | var | cov | mean | Y chunks | target pairwise cos | pred-target cos | norm. target rank |
+|---|---|---|---|---|---|---|---|---|---|
+| 7 | **2.744** | 0.40 | 0.078 | 0.33 | 0.089 | 2 | 0.92 | 0.96 | 65 |
+| 20 | 2.757 | 0.18 | 0.070 | 0.16 | 0.069 | 2 | 0.85 | 0.91 | 68 |
+| 9 | 2.806 | 0.17 | 0.044 | 0.24 | 0.023 | 2 | 0.95 | 0.97 | 59 |
+| 13 | 2.827 | 0.43 | 0.048 | 0.32 | 0.065 | 1 | 0.94 | 0.97 | 42 |
+| 10 | 2.829 | 0.73 | 0.082 | 0.19 | 0.029 | 3 | 0.97 | 0.97 | 49 |
+| 0 (run 3) | 2.888 | 0.30 | 0.10 | 0.10 | 0.10 | 1 | 0.42 | 0.65 | 60 |
+| 3 | 2.939 | 0.31 | 0.041 | 0.024 | 0.145 | 2 | **0.08** | 0.27 | **87** |
+
+Pattern: lowest bpb goes with high covariance weight and a low batch-mean weight, i.e. with the cone back
+(pairwise cos 0.85-0.97). The best trial without the cone is trial 3 (low cov, high mean). Y = 2 chunks is in 4
+of the top 5.
+
+Both re-run at 3,000 steps (1 CPU thread each, same seed; checkpoints `optuna_t7_3000.pt`, `optuna_t3_3000.pt`,
+not committed):
+| | bpb @3000 | bytes/chunk | target pairwise cos | pred-target cos | online ||mean||^2 | norm. rank target / online |
+|---|---|---|---|---|---|---|
+| run 2 (cov 0.1) | **2.163** | 3.70 | 0.76 | 0.88 | | 66 / 88 |
+| run 3 (cov 0.1, mean 0.1) | 2.239 | 3.74 | 0.37 | 0.62 | 0.24 | 70 / 101 |
+| trial 7 (best sweep bpb) | 2.177 | 3.68 | 0.81 | 0.90 | 0.69 | 70 / 82 |
+| trial 3 (best cone-free) | 2.265 | 3.79 | **0.06** | 0.26 | **0.01** | **90 / 100** |
+
+- The sweep did not beat the hand-picked configs at 3,000 steps: trial 7 is 0.014 behind run 2, trial 3 is 0.026
+  behind run 3. Those gaps are inside the noise seen here: run 3's config scored 2.589 at step 1,000 with 4
+  threads and 2.888 as sweep trial 0 with 1 thread, so 1,000-step rankings are noisy.
+- The trade-off holds at 3,000 steps: about 0.09 bpb separates the best config with the cone (trial 7) from the best one spread over the full hypersphere
+  (trial 3: pairwise cos 0.06, rank 90 of 128, mean gone).
+- One seed per config.

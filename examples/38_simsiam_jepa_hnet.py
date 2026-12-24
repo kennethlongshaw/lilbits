@@ -31,10 +31,11 @@ Monitored every log step: target per-dim std and effective rank across the batch
 collapse), online effective rank, predicted-vs-target cosine (near 1.0 very early = suspect a shortcut), bytes per
 chunk; every eval step: held-out bpb on fineweb_edu_test.
 
-    python examples/37_simsiam_jepa_hnet.py --steps 3000 --out results/simsiam_jepa/jepa0.3_s0.json
-    python examples/37_simsiam_jepa_hnet.py --steps 3000 --cov 0.1 --out results/simsiam_jepa/jepa0.3_cov0.1_s0.json
-    python examples/37_simsiam_jepa_hnet.py --steps 3000 --cov 0.1 --mean 0.1 --out ...   # + batch-mean penalty
-    python examples/37_simsiam_jepa_hnet.py --jepa 0 ...   # same model, byte loss only
+    python examples/38_simsiam_jepa_hnet.py --steps 3000 --out results/simsiam_jepa/jepa0.3_s0.json
+    python examples/38_simsiam_jepa_hnet.py --steps 3000 --cov 0.1 --out results/simsiam_jepa/jepa0.3_cov0.1_s0.json
+    python examples/38_simsiam_jepa_hnet.py --steps 3000 --cov 0.1 --mean 0.1 --out ...   # + batch-mean penalty
+    python examples/38_simsiam_jepa_hnet.py --jepa 0 --var 0 ...   # same model, byte loss only
+    python examples/38_simsiam_jepa_hnet.py --jepa 0 --cov 0.1 ...  # no prediction loss, regularizers only
 
 Results (fineweb_edu, 3,000 steps x 16 x 512 bytes, 4 CPU threads): results/simsiam_jepa/README.md
 """
@@ -91,7 +92,7 @@ class ChunkEncoder(nn.Module):
         super().__init__()
         self.h = heads
         self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
-        self.pos = nn.Parameter(torch.zeros(64, d))  # position inside the chunk
+        self.pos = nn.Parameter(torch.zeros(64, d))  # position inside the chunk (chunks are capped at max_chunk)
         self.qkv = nn.Linear(d, 3 * d, bias=False)
         self.o = nn.Linear(d, d, bias=False)
         self.mlp = SwiGLU(d, int(d * 8 / 3) // 8 * 8, lambda i, o: nn.Linear(i, o, bias=False))
@@ -123,6 +124,7 @@ class SimSiamHNet(nn.Module):
         nn.init.normal_(self.embed.weight, std=0.02)
         self.enc = ByteAttnBlock(c.d_byte, c.heads, c.window)
         self.router = DynamicChunker(c.d_byte)
+        assert c.max_chunk <= 64, "ChunkEncoder's position table has 64 entries"
         self.chunk = ChunkEncoder(c.d_byte, c.heads)
         self.up_n, self.up = nn.RMSNorm(c.d_byte), lin(c.d_byte, c.d_main)
         self.main = _gdn_stack(c.n_main, c.d_main, c.heads, c.conv_size)
@@ -251,7 +253,7 @@ def evaluate(model: SimSiamHNet, test: np.ndarray, rows: int, T: int) -> dict:
     return {"test_bpb": tot / rows / math.log(2), "test_bytes_per_chunk": float(np.mean(bpc))}
 
 
-def main():
+def parse(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", default="", help="text file; default: lilbits.corpus fineweb_edu train split")
     ap.add_argument("--test", default="", help="text file; default: lilbits.corpus fineweb_edu test split")
@@ -271,7 +273,11 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--out", default="")
-    a = ap.parse_args()
+    return ap.parse_args(argv)
+
+
+def train(a: argparse.Namespace, report=None) -> dict:
+    """Train one model; report(step, eval_dict) is called after every eval (an Optuna pruning hook may raise)."""
     torch.manual_seed(a.seed)
     torch.set_num_threads(a.threads)
     c = Cfg()
@@ -295,6 +301,8 @@ def main():
             ev.update(step=step, wall=time.time() - t0)
             print("EVAL", json.dumps(ev), flush=True)
             log.append(ev)
+            if report is not None:
+                report(step, ev, log)
         if step == a.steps:
             break
         for g in opt.param_groups:
@@ -305,7 +313,8 @@ def main():
         loss = ce + c.ratio_weight * (r - r.detach())
         rec = {"step": step, "ce_bpb": ce.item() / math.log(2), "ratio": r.item(),
                "bytes_per_chunk": (enc["b"].numel() / enc["b"].sum()).item()}
-        if a.jepa > 0 or step % a.log_every == 0:  # with --jepa 0 the target pass only runs for monitoring
+        reg = a.jepa > 0 or a.var > 0 or a.cov > 0 or a.mean > 0  # each term is switched on by its own weight
+        if reg or step % a.log_every == 0:  # with every weight 0 the target pass only runs for monitoring
             rows, cols, ys, lens = sample_xy(x[:, :-1], enc, a.k, a.y_chunks, gen)
             online = model.proj(enc["z"][rows, cols])  # (N, d_proj), has seen bytes < start of Y
             pred = model.pred(online)
@@ -320,7 +329,7 @@ def main():
             cov = oc.T @ oc / (len(oc) - 1)
             cl = (cov.pow(2).sum() - cov.diagonal().pow(2).sum()) / cov.shape[0]  # VICReg decorrelation
             ml = F.normalize(online.float(), dim=-1).mean(0).pow(2).sum()  # ||batch mean of unit embeddings||^2
-            if a.jepa > 0:
+            if reg:  # the regularizers act on the online side only: the target side has no gradient
                 loss = loss + a.jepa * jl + a.var * vl + a.cov * cl + a.mean * ml
             if step % a.log_every == 0:
                 tn = F.normalize(tgt.float(), dim=-1)
@@ -338,11 +347,13 @@ def main():
             rec.update(grad_norm=gn.item(), wall=time.time() - t0)
             print(json.dumps({k: round(v, 4) if isinstance(v, float) else v for k, v in rec.items()}), flush=True)
             log.append(rec)
+    out = {"cfg": asdict(c), "args": vars(a), "params": n_par, "deployed_params": n_deploy, "log": log}
     if a.out:
         torch.save(model.state_dict(), a.out.rsplit(".", 1)[0] + ".pt")
         with open(a.out, "w") as f:
-            json.dump({"cfg": asdict(c), "args": vars(a), "params": n_par, "deployed_params": n_deploy, "log": log}, f)
+            json.dump(out, f)
+    return out
 
 
 if __name__ == "__main__":
-    main()
+    train(parse())
